@@ -1,0 +1,73 @@
+{
+ "actions": [],
+ "creation": "2026-11-30 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "default_company",
+  "column_break_info",
+  "info",
+  "section_defaults",
+  "defaults"
+ ],
+ "fields": [
+  {
+   "description": "Company pre-selected in the sales reports. Empty: the user's default Company.",
+   "fieldname": "default_company",
+   "fieldtype": "Link",
+   "label": "Default Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "column_break_info",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "info",
+   "fieldtype": "HTML",
+   "options": "<p class=\"text-muted small\">Values pre-selected when a sales report opens (Customer Sales Comparison, Interior Sindh City Wise Sales, Year Wise Sale Summary, Sales Person Target Achievement). Users can still change or clear them, and <b>Reset to Defaults</b> in the report brings them back. A filter without defaults shows all records.</p>"
+  },
+  {
+   "fieldname": "section_defaults",
+   "fieldtype": "Section Break",
+   "label": "Default Filter Values"
+  },
+  {
+   "fieldname": "defaults",
+   "fieldtype": "Table",
+   "label": "Defaults",
+   "options": "Sales Report Default"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-30 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PC Production",
+ "name": "Sales Report Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Sales Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,8 +1,10 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// pc_cws_multi, pc_cws_years and pc_cws_default_start_month come from here.
+// pc_cws_years comes from here; the dependent multi-select filters, defaults and "Reset to
+// Defaults" from sales_filters_common.js (pc_sf_*).
 {% include "pc_production/pc_production/report/city_wise_sales_report/city_wise_common.js" %}
+// {% include "pc_production/pc_production/report/sales_filters_common.js" %}
 
 const PC_YWS_MONTHS = [
 	"January",
@@ -62,25 +64,23 @@ frappe.query_reports["Year Wise Sale Summary"] = {
 			default: frappe.defaults.get_user_default("Company"),
 			reqd: 1,
 		},
-		{
-			// Single customer or all, searchable by A/C Code; not a Link (most report users cannot
-			// read Customer).
-			fieldname: "customer",
-			label: __("Customer (A/C Code)"),
-			fieldtype: "Autocomplete",
-			get_query: () => ({
-				query: "pc_production.pc_production.report.year_wise_sale_summary.year_wise_sale_summary.get_customer_options",
-			}),
-		},
-		pc_cws_multi("city", __("City"), "City"),
-		pc_cws_multi("territory", __("Region"), "Territory"),
+		// One, several or all customers (searchable by A/C Code); Region -> City -> Customer and
+		// Brand / Sub-Category -> SKU narrow each other.
+		...pc_sf_common_multi(),
 		pc_cws_multi("area", __("Area"), "Area"),
-		pc_cws_multi("sales_person", __("Sales Person"), "Sales Person"),
-		pc_cws_multi("brand", __("Brand"), "Brand"),
-		pc_cws_multi("sku", __("SKU"), "SKU"),
 	],
 
 	onload(report) {
+		pc_sf_setup(report, {
+			fields: ["brand", "territory", "sales_person", "item_group"],
+			// Same month last year to the current month, as the filters open.
+			period_defaults: () => ({
+				from_year: String(moment().subtract(1, "year").year()),
+				from_month: PC_YWS_MONTHS[moment().month()],
+				to_year: String(moment().year()),
+				to_month: PC_YWS_MONTHS[moment().month()],
+			}),
+		});
 		// Print preview / PDF of the rows and filters on screen (public/js/pc_report_print.bundle.js,
 		// table: year_wise_sale_summary.html). Title, sales person and period come from the
 		// TOTAL CTN row.
@@ -106,15 +106,7 @@ frappe.query_reports["Year Wise Sale Summary"] = {
 					label: row.period_label || `${from.format("MMM YYYY")} – ${to.format("MMM YYYY")}`,
 				};
 			},
-			filters: [
-				["customer", "Customer"],
-				["city", "City"],
-				["territory", "Region"],
-				["area", "Area"],
-				["sales_person", "Sales Person"],
-				["brand", "Brand"],
-				["sku", "SKU"],
-			],
+			filters: [...pc_sf_print_filters(), ["area", "Area"]],
 		});
 	},
 
@@ -126,8 +118,15 @@ frappe.query_reports["Year Wise Sale Summary"] = {
 			value = default_formatter(value, row, column, data);
 		}
 		if (data && data.bold) {
-			return `<b>${value}</b>`;
+			value = `<b>${value}</b>`;
+		}
+		if (data && data.row_type && data.row_type !== "month") {
+			value = `<span class="pc-sf-${data.row_type}">${value}</span>`;
 		}
 		return value;
+	},
+
+	after_datatable_render() {
+		pc_sf_add_styles();
 	},
 };

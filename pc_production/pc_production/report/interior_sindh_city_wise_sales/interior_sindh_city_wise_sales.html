@@ -1,1 +1,38 @@
-{% include "pc_production/report/city_wise_sales_report/city_wise_sales_report.html" %}
+{%
+	/* Print table, rendered by the shared print engine (public/js/pc_report_print.bundle.js), which adds
+	   the page header (title, period, scope) and footer. Rows: ranked groups, then MONTH WISE SALE TOTAL
+	   (also carries the notes) and MONTHLY AVERAGE. */
+	var rows = data || [];
+	var cols = columns || [];
+	var body = [], foot = [], info = {};
+	for (var k = 0; k < rows.length; k++) {
+		if (rows[k].row_type === "line") { body.push(rows[k]); } else { foot.push(rows[k]); }
+		if (rows[k].row_type === "total") { info = rows[k]; }
+	}
+	var widths = { rank: 4, name: 15 };
+	var cell = function (r, c) {
+		var v = r[c.fieldname];
+		if (pp.blank(v)) { return ""; }
+		if (c.fieldtype === "Float") { return pp.num(v, 0); }
+		return pp.esc(v);
+	};
+%}
+<table class="pp-table">
+	{{ pp.colgroup(cols, widths) }}
+	{{ pp.thead(cols) }}
+	<tbody>
+	{% if (!body.length) { %}
+		<tr class="pp-empty"><td colspan="{{ cols.length || 1 }}">No sales found for the selected filters</td></tr>
+	{% } %}
+	{% for (var i = 0; i < body.length; i++) { var r = body[i]; %}
+		<tr class="pp-line">{% for (var j = 0; j < cols.length; j++) { %}<td class="{{ pp.is_num(cols[j]) ? 'pp-num' : (cols[j].fieldname === 'name' ? 'pp-label' : 'pp-c') }}">{{ cell(r, cols[j]) }}</td>{% } %}</tr>
+	{% } %}
+	{% for (var f = 0; f < foot.length; f++) { var t = foot[f]; %}
+		<tr class="{{ f === 0 ? 'pp-total pp-keep-prev' : 'pp-foot' }}">{% for (var x = 0; x < cols.length; x++) { %}<td class="{{ pp.is_num(cols[x]) ? 'pp-num' : 'pp-label' }}">{{ cell(t, cols[x]) }}</td>{% } %}</tr>
+	{% } %}
+	</tbody>
+</table>
+<div class="pp-notes">
+	Per Month Avg Sale = row Total CTN ÷ months in the range. MONTH WISE SALE TOTAL = sum of the rows. MONTHLY AVERAGE = each month's total ÷ months in the range (client convention); its Total = grand total ÷ months. Rows without a Region / City show as N/A, sales without a Sales Officer as Unassigned.
+	{% if (info.quality_notes) { %}<br><b>Check:</b> {{ pp.esc(info.quality_notes) }}{% } %}
+</div>

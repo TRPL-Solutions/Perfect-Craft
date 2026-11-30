@@ -48,12 +48,21 @@ async function pc_fetch_work_order_warehouses(
             response.message || {};
 
 
+        // A selected Production Stage's default first
+        // (public/js/production_stage_defaults.js), else the Item
+        // Default. A warehouse the user picked is never replaced.
+        const stage_value = (fieldname) =>
+            (window.pc_stage && pc_stage.suggested(frm, fieldname)) || "";
+
+        const user_picked = (fieldname) =>
+            !!(frm.__pc_user && frm.__pc_user[fieldname]);
+
         const target_warehouse =
-            defaults.target_warehouse || "";
+            stage_value("fg_warehouse") || defaults.target_warehouse || "";
 
 
         const scrap_warehouse =
-            defaults.scrap_warehouse || "";
+            stage_value("scrap_warehouse") || defaults.scrap_warehouse || "";
 
 
         // ====================================================
@@ -64,8 +73,8 @@ async function pc_fetch_work_order_warehouses(
         // ====================================================
 
         if (
-            force ||
-            !frm.doc.fg_warehouse
+            (force || !frm.doc.fg_warehouse) &&
+            !user_picked("fg_warehouse")
         ) {
 
             await frm.set_value(
@@ -83,8 +92,8 @@ async function pc_fetch_work_order_warehouses(
         // ====================================================
 
         if (
-            force ||
-            !frm.doc.scrap_warehouse
+            (force || !frm.doc.scrap_warehouse) &&
+            !user_picked("scrap_warehouse")
         ) {
 
             await frm.set_value(

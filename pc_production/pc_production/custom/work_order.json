@@ -1,5 +1,16 @@
 {
- "custom_fields": [],
+ "custom_fields": [
+  {
+   "dt": "Work Order",
+   "fieldname": "custom_production_stage",
+   "fieldtype": "Link",
+   "insert_after": "company",
+   "label": "Production Stage",
+   "options": "Production Stage",
+   "description": "Drawing, Cutting, Plant/Oven, Packing ...: pre-fills the warehouses and cost center from the stage's defaults for the Company (still editable).",
+   "name": "Work Order-custom_production_stage"
+  }
+ ],
  "custom_perms": [],
  "doctype": "Work Order",
  "links": [],

@@ -31,6 +31,16 @@
    "no_copy": 1,
    "print_hide_if_no_value": 1,
    "name": "Stock Entry-custom_total_estimated_expenses"
+  },
+  {
+   "dt": "Stock Entry",
+   "fieldname": "custom_production_stage",
+   "fieldtype": "Link",
+   "insert_after": "stock_entry_type",
+   "label": "Production Stage",
+   "options": "Production Stage",
+   "description": "Drawing, Cutting, Plant/Oven, Packing ...: pre-fills the warehouses and cost center from the stage's defaults for the Company (still editable).",
+   "name": "Stock Entry-custom_production_stage"
   }
  ],
  "custom_perms": [],

@@ -1,0 +1,98 @@
+{
+ "actions": [],
+ "creation": "2026-11-30 10:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "istable": 1,
+ "field_order": [
+  "company",
+  "source_warehouse",
+  "target_warehouse",
+  "wip_warehouse",
+  "column_break_cc",
+  "scrap_warehouse",
+  "cost_center",
+  "material_cost_center"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "",
+   "reqd": 1
+  },
+  {
+   "fieldname": "source_warehouse",
+   "fieldtype": "Link",
+   "label": "Source Warehouse",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Stock Entry: From Warehouse (Material Issue / Transfer / Repack). Work Order: Source Warehouse."
+  },
+  {
+   "fieldname": "target_warehouse",
+   "fieldtype": "Link",
+   "label": "Target Warehouse",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Stock Entry: To Warehouse (Material Receipt / Transfer / Manufacture / Repack). Work Order: Target Warehouse when the item has no Default Warehouse."
+  },
+  {
+   "fieldname": "wip_warehouse",
+   "fieldtype": "Link",
+   "label": "WIP Warehouse",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Work Order: Work-in-Progress Warehouse. Stock Entry: To Warehouse of Material Transfer for Manufacture, From Warehouse of Manufacture."
+  },
+  {
+   "fieldname": "column_break_cc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "scrap_warehouse",
+   "fieldtype": "Link",
+   "label": "Scrap Warehouse",
+   "options": "Warehouse",
+   "in_list_view": 0,
+   "columns": 0,
+   "description": "Work Order: Scrap Warehouse when the item has none."
+  },
+  {
+   "fieldname": "cost_center",
+   "fieldtype": "Link",
+   "label": "Cost Center",
+   "options": "Cost Center",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "Stock Entry Cost Center (copied to the item rows)."
+  },
+  {
+   "fieldname": "material_cost_center",
+   "fieldtype": "Link",
+   "label": "Material Cost Center",
+   "options": "Cost Center",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "Optional: Cost Center of material movements (Material Issue / Receipt / Transfer / Transfer for Manufacture). Empty: the Cost Center above."
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-30 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PC Production",
+ "name": "Production Stage Default",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

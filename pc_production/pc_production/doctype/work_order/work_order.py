@@ -73,6 +73,11 @@ def set_work_order_warehouses(doc, method=None):
     On an existing Work Order:
         only fill a warehouse if it is blank, so an intentional
         manual override is not overwritten on every save.
+
+    With a Production Stage (custom_production_stage):
+        the stage's defaults come first (pc_production/production_stage.py
+        runs before this hook) and Item Defaults only fill what is still
+        blank, on new Work Orders too.
     """
 
     if not doc.production_item or not doc.company:
@@ -98,7 +103,9 @@ def set_work_order_warehouses(doc, method=None):
     # TARGET WAREHOUSE
     # ========================================================
 
-    if doc.is_new() or not doc.fg_warehouse:
+    has_stage = bool(doc.get("custom_production_stage"))
+
+    if (doc.is_new() and not has_stage) or not doc.fg_warehouse:
         if target_warehouse:
             doc.fg_warehouse = target_warehouse
 
@@ -107,6 +114,6 @@ def set_work_order_warehouses(doc, method=None):
     # SCRAP WAREHOUSE
     # ========================================================
 
-    if doc.is_new() or not doc.scrap_warehouse:
+    if (doc.is_new() and not has_stage) or not doc.scrap_warehouse:
         if scrap_warehouse:
             doc.scrap_warehouse = scrap_warehouse

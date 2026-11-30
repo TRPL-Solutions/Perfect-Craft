@@ -6,6 +6,9 @@ from frappe.desk.search import search_link
 from frappe.tests.utils import FrappeTestCase
 
 YEAR = 2099  # far-future year so real settings never trigger the duplicate check
+# The fixtures are built in setUpClass: no generic ERPNext test records needed (those for
+# Stock Entry etc. would fail this app's own rules, e.g. Cost Center mandatory on Stock Entry).
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Account", "Company", "Cost Center"]
 OTHER_COMPANY = "SR-TEST Other Company"
 
 
@@ -27,6 +30,21 @@ class TestMonthlyProductionSetting(FrappeTestCase):
 		expense = {"company": cls.company, "account_type": "Expense Account", "disabled": 0}
 		cls.ledgers = frappe.get_all("Account", filters={**expense, "is_group": 0}, pluck="name", limit=2)
 		cls.expense_group = frappe.db.get_value("Account", {**expense, "is_group": 1})
+		# ERPNext's standard charts leave account_type empty on expense accounts: without typed ones on
+		# the site, create isolated typed accounts (rolled back with the test) under the Expense root.
+		if not cls.expense_group or len(cls.ledgers) < 2:
+			expense_root = frappe.db.get_value(
+				"Account",
+				{"company": cls.company, "root_type": "Expense", "is_group": 1},
+				order_by="lft asc",
+			)
+			cls.expense_group = cls.expense_group or make_account(
+				"SR-TEST Expense Group", expense_root, cls.company, "Expense Account", is_group=1
+			)
+			for idx in range(len(cls.ledgers), 2):
+				cls.ledgers.append(
+					make_account(f"SR-TEST Expense {idx + 1}", cls.expense_group, cls.company, "Expense Account")
+				)
 		cls.bank = frappe.db.get_value(
 			"Account", {"company": cls.company, "account_type": "Bank", "is_group": 0}
 		) or make_account(
@@ -141,7 +159,7 @@ class TestMonthlyProductionSetting(FrappeTestCase):
 		self.assertEqual(search(company=OTHER_COMPANY), [])
 
 
-def make_account(account_name, parent_account, company, account_type):
+def make_account(account_name, parent_account, company, account_type, is_group=0):
 	return (
 		frappe.get_doc(
 			{
@@ -150,6 +168,7 @@ def make_account(account_name, parent_account, company, account_type):
 				"parent_account": parent_account,
 				"company": company,
 				"account_type": account_type,
+				"is_group": is_group,
 			}
 		)
 		.insert()

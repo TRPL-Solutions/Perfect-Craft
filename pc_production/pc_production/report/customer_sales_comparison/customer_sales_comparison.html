@@ -1,0 +1,45 @@
+{%
+	/* Print table, rendered by the shared print engine (public/js/pc_report_print.bundle.js), which adds
+	   the page header (title, period, scope) and footer. Rows: one per month, then TOTAL CTN (also
+	   carries the notes) and AVERAGE PER MONTH. Customer & Brand Wise / Region Customer Performance
+	   columns carry group_label / sub_label: two header rows (customer over brand, region over customer). */
+	var rows = data || [];
+	var cols = columns || [];
+	var body = [], foot = [], info = {};
+	for (var k = 0; k < rows.length; k++) {
+		if (rows[k].row_type === "line") { body.push(rows[k]); } else { foot.push(rows[k]); }
+		if (rows[k].row_type === "total") { info = rows[k]; }
+	}
+	var widths = { month: 9 };
+	var cell = function (r, c) {
+		var v = r[c.fieldname];
+		if (pp.blank(v)) { return ""; }
+		if (c.fieldtype === "Float") { return pp.num(v, 0); }
+		return pp.esc(v);
+	};
+	var cls = function (c, extra) {
+		return [pp.is_num(c) ? "pp-num" : "pp-label", c.subtotal ? "pp-subtotal-col" : "", extra || ""].join(" ");
+	};
+%}
+<style>
+	.pp-table td.pp-subtotal-col, .pp-table th.pp-subtotal-col { font-weight: bold; background: #f2f2f2; }
+</style>
+<table class="pp-table">
+	{{ pp.colgroup(cols, widths) }}
+	{{ pp.thead(cols) }}
+	<tbody>
+	{% if (!body.length) { %}
+		<tr class="pp-empty"><td colspan="{{ cols.length || 1 }}">No sales found for the selected filters</td></tr>
+	{% } %}
+	{% for (var i = 0; i < body.length; i++) { var r = body[i]; %}
+		<tr class="pp-line">{% for (var j = 0; j < cols.length; j++) { %}<td class="{{ cls(cols[j]) }}">{{ cell(r, cols[j]) }}</td>{% } %}</tr>
+	{% } %}
+	{% for (var f = 0; f < foot.length; f++) { var t = foot[f]; %}
+		<tr class="{{ f === 0 ? 'pp-total pp-keep-prev' : 'pp-foot' }}">{% for (var x = 0; x < cols.length; x++) { %}<td class="{{ cls(cols[x]) }}">{{ cell(t, cols[x]) }}</td>{% } %}</tr>
+	{% } %}
+	</tbody>
+</table>
+<div class="pp-notes">
+	Cartons from submitted Sales Invoices (returns negative). TOTAL CTN = sum of the months; AVERAGE PER MONTH = total ÷ months in the range (months without sales included).
+	{% if (info.quality_notes) { %}<br><b>Check:</b> {{ pp.esc(info.quality_notes) }}{% } %}
+</div>

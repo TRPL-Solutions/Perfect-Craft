@@ -13,10 +13,13 @@ Rows     One per month in the range (months without sales show 0).
 Columns  One per brand (Brand Sort Order; the ticked brands, else those that sold), a brand with
          Packing Types split into "<Brand> (New)" (New (Red)) and "<Brand>#" (Old (Hash)); then
          Total CTN; then % per brand column = brand / month total.
-Footer   TOTAL CTN     sums; % = brand total / grand total (the shares add up to 100%).
-         AVERAGE PER MONTH  total / months in the range (zero months included); % as TOTAL.
+Footer   TOTAL CTN     sums; % = brand total / grand total (weighted: the shares add up to 100%).
+         AVERAGE PER MONTH  total / months in the range (zero months included); % = arithmetic
+                       average of the monthly shares of the months whose Total CTN is positive.
          MAX CTN / MIN CTN  highest / lowest month (zero months included); % = highest / lowest
-                       monthly share among months with sales.
+                       monthly share among months whose Total CTN is positive.
+%        Only for a month (or footer) whose Total CTN is positive: a month without sales, or
+         whose returns exceed its sales, shows no share instead of a misleading one.
          (The client sheet's 99% / 89% came from Total CTN = B24 + C23 and from averaging and
          maxing over its own footer rows.)
 Title    With a Customer: "<CUSTOMER NAME> <CITY> - BRAND WISE SALES (JUL 2025 - JUL 2026)" and
@@ -50,10 +53,12 @@ from pc_production.pc_production.report_utils import (
 	get_list,
 	get_month,
 	get_quality_notes,
+	check_company,
 	get_year,
+	selection_label,
 )
 
-MULTI_FILTERS = ("city", "territory", "area", "sales_person", "brand", "sku")
+MULTI_FILTERS = ("city", "territory", "area", "sales_person", "brand", "sku", "item_group", "customer")
 OLD_PACKING, NEW_PACKING = PACKING_TYPES  # "Old (Hash)", "New (Red)"
 # Column order within a brand, as in the sheet: New, then # (Old), then items without a packing.
 PACKING_ORDER = {NEW_PACKING: 0, OLD_PACKING: 1, None: 2}
@@ -85,8 +90,9 @@ def validate_filters(filters):
 
 	start = (get_year(filters, "from_year"), get_month(filters, "from_month"))
 	end = (get_year(filters, "to_year"), get_month(filters, "to_month"))
+	check_company(filters.company)
 	if start > end:
-		frappe.throw(_("From Year / Month cannot be after To Year / Month"))
+		frappe.throw(_("From Year / Month cannot be after To Year / Month"), title=_("Invalid Period"))
 
 	months = []
 	year, month = start
@@ -100,12 +106,15 @@ def validate_filters(filters):
 	filters.to_date = date(*end, calendar.monthrange(*end)[1])
 	for fieldname in MULTI_FILTERS:
 		filters[fieldname] = get_list(filters.get(fieldname))
-	# Single customer (or all): get_invoice_lines takes a list.
-	filters.customer = [filters.customer] if filters.get("customer") else []
 	return months
 
 
 def month_label(year, month):
+	"""Jul-25, as the client's sheet."""
+	return f"{calendar.month_abbr[month]}-{str(year)[2:]}"
+
+
+def period_month_label(year, month):
 	return f"{calendar.month_abbr[month]} {year}"
 
 
@@ -115,11 +124,20 @@ def month_label(year, month):
 
 
 def get_heading(filters):
-	period = f"{month_label(filters.from_date.year, filters.from_date.month)} {EN_DASH} " \
-		f"{month_label(filters.to_date.year, filters.to_date.month)}"
+	period = f"{period_month_label(filters.from_date.year, filters.from_date.month)} {EN_DASH} " \
+		f"{period_month_label(filters.to_date.year, filters.to_date.month)}"
 	title = _("BRAND WISE SALES ({0})").format(period.upper())
 
-	if filters.customer:
+	if len(filters.customer) > 1:
+		names = dict(
+			frappe.get_all(
+				"Customer", filters={"name": ["in", filters.customer]}, fields=["name", "customer_name"], as_list=True
+			)
+		)
+		labels = [names.get(c) or c for c in filters.customer]
+		title = f"{selection_label(labels, '').upper()} {EN_DASH} {title}"
+		sales_person = ", ".join(filters.sales_person)
+	elif filters.customer:
 		customer = frappe.db.get_value(
 			"Customer", filters.customer[0], ["name as customer", "customer_name", "territory", "customer_primary_address"],
 			as_dict=True,
@@ -208,8 +226,9 @@ def get_data(lines, brand_cols, months, heading, quality):
 		cartons[(posted.year, posted.month)]["total"] += qty
 
 	def shares(values):
+		# Only for a positive combined total: zero or net-negative months show no share.
 		total = flt(values.get("total"))
-		if abs(total) < QTY_TOLERANCE:
+		if total < QTY_TOLERANCE:
 			return {col.pct_fieldname: None for col in brand_cols}
 		return {col.pct_fieldname: flt(values.get(col.fieldname)) / total * 100 for col in brand_cols}
 
@@ -221,7 +240,7 @@ def get_data(lines, brand_cols, months, heading, quality):
 	month_rows = list(data)
 	count = len(month_rows)
 	sums = {field: sum(r[field] for r in month_rows) for field in fields + ["total"]}
-	selling = [r for r in month_rows if abs(r["total"]) >= QTY_TOLERANCE]
+	selling = [r for r in month_rows if r["total"] >= QTY_TOLERANCE]
 
 	def pick(fn):
 		values = {field: fn(r[field] for r in month_rows) for field in fields + ["total"]}
@@ -245,7 +264,12 @@ def get_data(lines, brand_cols, months, heading, quality):
 		}
 	)
 	average = {field: sums[field] / count for field in fields + ["total"]}
-	data.append({"row_type": "average", "month": _("AVERAGE PER MONTH"), "bold": 1, **average, **shares(average)})
+	# Average share: arithmetic mean of the valid monthly shares (not the weighted TOTAL share).
+	average_shares = {
+		col.pct_fieldname: (sum(r[col.pct_fieldname] for r in selling) / len(selling)) if selling else None
+		for col in brand_cols
+	}
+	data.append({"row_type": "average", "month": _("AVERAGE PER MONTH"), "bold": 1, **average, **average_shares})
 	data.append({"row_type": "max", "month": _("MAX CTN"), "bold": 1, **pick(max)})
 	data.append({"row_type": "min", "month": _("MIN CTN"), "bold": 1, **pick(min)})
 	return [round_tiny(row) for row in data]

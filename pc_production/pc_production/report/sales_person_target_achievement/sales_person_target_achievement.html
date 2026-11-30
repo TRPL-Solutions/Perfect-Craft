@@ -1,62 +1,63 @@
 {%
 	/* Print table, rendered by the shared print engine (public/js/pc_report_print.bundle.js), which adds
-	   the page header and footer. Rows: sales_person or item_group (lines), sales_person_total
-	   (Group By Sales Person and Item Group), grand_total. */
+	   the page header (title, period) and footer. Per block (Sales Officer / Region / Overall): a heading
+	   band, one row per month, TOTAL and Average Per Month Sales. Colours as the client's sheet: Target
+	   blue-grey, Achieved and % green, Excess / Shortfall yellow, negatives red. */
 	var rows = data || [];
 	var cols = columns || [];
-	var labels = {
-		target_qty: "Target (Ctn)",
-		achieved_qty: "Achieved (Ctn)",
-		achievement: "Achieved %",
-		invoiced_amount: "Invoiced",
-		received_amount: "Received",
-		outstanding_amount: "Outstanding",
-		unconverted_qty: "Qty w/o Carton UOM",
-	};
-	var widths = {
-		sales_person: 15,
-		item_group: 15,
-		target_qty: 9,
-		achieved_qty: 9.5,
-		achievement: 8.5,
-		invoiced_amount: 11,
-		received_amount: 11,
-		outstanding_amount: 11,
-		remarks: 14,
-		unconverted_qty: 9,
-	};
+	var info = {};
+	for (var k = 0; k < rows.length; k++) { if (rows[k].report_title) { info = rows[k]; break; } }
+	var widths = { month: 22, target: 13, achieved: 14, achievement_pct: 13, excess: 15, status: 23 };
+	var tint = { target: "pp-spta-target", achieved: "pp-spta-achieved", achievement_pct: "pp-spta-achieved", excess: "pp-spta-excess" };
 	var cell = function (r, c) {
 		var v = r[c.fieldname];
 		if (pp.blank(v)) { return ""; }
-		if (c.fieldtype === "Percent") { return pp.pct(v); }
-		if (c.fieldtype === "Float") { return pp.num(v, 2); }
-		if (pp.is_num(c)) { return pp.num(v); }
+		if (c.fieldtype === "Percent") { return pp.pct(v, 2); }
+		if (c.fieldtype === "Float") { return v < 0 ? "(" + pp.num(-v, 0) + ")" : pp.num(v, 0); }
 		return pp.esc(v);
 	};
-	var remark_class = { "Received": "pp-good", "Not Received": "pp-bad" };
-	var lead = 0;
-	while (lead < cols.length && !pp.is_num(cols[lead])) { lead += 1; }
-	var previous_person = null;
+	var cls = function (r, c) {
+		var out = [pp.is_num(c) ? "pp-num" : (c.fieldname === "status" ? "pp-c" : "pp-label"), tint[c.fieldname] || ""];
+		var v = r[c.fieldname];
+		if ((c.fieldname === "excess" || c.fieldname === "achievement_pct") && typeof v === "number") {
+			if (c.fieldname === "excess" ? v < 0 : v < 100) { out.push("pp-bad"); }
+		}
+		if (c.fieldname === "status" && r.status) {
+			var s = String(r.status);
+			out.push(s.indexOf("Achieved") === 0 ? "pp-spta-ok" : (s.indexOf("Not Achieved") === 0 ? "pp-bad" : "pp-spta-unset"));
+		}
+		return out.join(" ");
+	};
 %}
+<style>
+	.pp-table th.pp-spta-target, .pp-table td.pp-spta-target { background: #dde4ee; }
+	.pp-table th.pp-spta-achieved, .pp-table td.pp-spta-achieved { background: #e3f1dc; }
+	.pp-table th.pp-spta-excess, .pp-table td.pp-spta-excess { background: #fff6c8; }
+	.pp-table td.pp-spta-ok { color: #1a7f37; font-weight: bold; }
+	.pp-table td.pp-spta-unset { color: #9a6700; font-style: italic; }
+	.pp-table td.pp-bad { color: #c00; }
+	.pp-table td.pp-status-small { font-size: 90%; }
+</style>
 <table class="pp-table">
 	{{ pp.colgroup(cols, widths) }}
 	<thead>
-		<tr>{% for (var h = 0; h < cols.length; h++) { %}<th class="{{ pp.is_num(cols[h]) ? 'pp-num' : '' }}">{{ pp.esc(labels[cols[h].fieldname] || cols[h].label) }}</th>{% } %}</tr>
+		<tr>{% for (var h = 0; h < cols.length; h++) { var hc = cols[h]; %}<th class="{{ pp.is_num(hc) ? 'pp-num' : 'pp-c' }} {{ tint[hc.fieldname] || '' }}">{{ pp.esc(hc.label) }}</th>{% } %}</tr>
 	</thead>
 	<tbody>
 	{% if (!rows.length) { %}
-		<tr class="pp-empty"><td colspan="{{ cols.length || 1 }}">No targets or sales for the selected filters</td></tr>
+		<tr class="pp-empty"><td colspan="{{ cols.length || 1 }}">No targets or sales found for the selected filters</td></tr>
 	{% } %}
-	{% for (var i = 0; i < rows.length; i++) { var r = rows[i]; var total = r.row_type === "sales_person_total" || r.row_type === "grand_total"; %}
-		<tr class="{{ r.row_type === 'grand_total' ? 'pp-grand pp-keep-prev' : (total ? 'pp-subtotal pp-keep-prev' : 'pp-line') }}">
-			{% if (total && lead) { %}
-			<td class="pp-label" colspan="{{ lead }}">{{ pp.esc(r.sales_person) }}</td>
-			{% } %}
-			{% for (var j = total ? lead : 0; j < cols.length; j++) { var c = cols[j]; %}
-			<td class="{{ pp.is_num(c) ? 'pp-num' : '' }} {{ c.fieldname === 'remarks' ? (remark_class[r.remarks] || '') : '' }}">{{ (!total && c.fieldname === "sales_person" && r.row_type === "item_group" && r.sales_person === previous_person) ? "" : cell(r, c) }}</td>
-			{% } %}
-		</tr>
-		{% if (!total) { previous_person = r.sales_person; } else { previous_person = null; } %}
+	{% for (var i = 0; i < rows.length; i++) { var r = rows[i]; %}
+		{% if (r.row_type === "heading") { %}
+			<tr class="pp-band pp-band-0 pp-keep-next"><td colspan="{{ cols.length }}" class="pp-c">{{ pp.esc(r.month) }}</td></tr>
+		{% } else { %}
+			<tr class="{{ r.row_type === 'total' ? 'pp-total pp-keep-prev' : (r.row_type === 'average' ? 'pp-foot pp-keep-prev' : 'pp-line') }}">{% for (var j = 0; j < cols.length; j++) { %}<td class="{{ cls(r, cols[j]) }} {{ cols[j].fieldname === 'status' ? 'pp-status-small' : '' }}">{{ cell(r, cols[j]) }}</td>{% } %}</tr>
+		{% } %}
 	{% } %}
 	</tbody>
 </table>
+<div class="pp-notes">
+	Achieved = net cartons of submitted Sales Invoices (returns negative), split over the invoice's Sales Team by allocation. Achievement % = Achieved ÷ Target × 100; Excess / (Shortfall) = Achieved − Target; months without a target show "Target Not Set". TOTAL % and Excess cover the months with a target only; Average Per Month = TOTAL ÷ months in the range.
+	{% if (info.coverage_note) { %}<br><b>Note:</b> {{ pp.esc(info.coverage_note) }}{% } %}
+	{% if (info.quality_notes) { %}<br><b>Check:</b> {{ pp.esc(info.quality_notes) }}{% } %}
+</div>

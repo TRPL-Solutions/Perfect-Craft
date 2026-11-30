@@ -102,6 +102,8 @@ class TestSalesReport(FrappeTestCase):
 		cls.cust_a = make_customer(f"{PREFIX} Abid Engineering", cls.south, customer_group)
 		cls.cust_b = make_customer(f"{PREFIX} Zahid Traders", cls.north, customer_group)
 		cls.cust_c = make_customer(f"{PREFIX} Mustafa Welding", None, customer_group)
+		# Customer C has no territory: clear the Selling Settings default ERPNext puts on new customers.
+		frappe.db.set_value("Customer", cls.cust_c, "territory", None)
 
 		# Customer A: primary address set on the customer.
 		address_a = make_address(cls.cust_a, "Karachi", "Gizri", is_primary=1)

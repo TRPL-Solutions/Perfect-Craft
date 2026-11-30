@@ -365,7 +365,11 @@ app_include_js = ["pc_report_print.bundle.js"]
 
 
 doctype_js = {
-    "Stock Entry": "public/js/stock_entry.js",
+    "Stock Entry": [
+        "public/js/stock_entry.js",
+        # Production Stage defaults (warehouses / cost center), also on Work Order
+        "public/js/production_stage_defaults.js",
+    ],
     "Stock Reconciliation": "public/js/stock_reconciliation.js",
     "BOM": "pc_production/doctype/bom/bom.js",
 
@@ -379,8 +383,10 @@ doctype_js = {
     "Sales Invoice": "public/js/uom_pricing_rule_fix.js",
     "Delivery Trip":
         "pc_production/doctype/delivery_trip/delivery_trip.js",
-    "Work Order":
+    "Work Order": [
         "pc_production/doctype/work_order/work_order.js",
+        "public/js/production_stage_defaults.js",
+    ],
     # Production mode: fetches the month's Manufacture Stock Entries of a Cost Center
     "Landed Cost Voucher": "public/js/landed_cost_voucher.js",
 }
@@ -448,14 +454,22 @@ doc_events = {
             "pc_production.delivery_trip.delete_purchase_invoice",
     },
 
+    # Production Stage defaults (pc_production/production_stage.py): fill only empty
+    # fields of new documents. Work Order: the stage before the Item Defaults (with a
+    # stage they only fill what is still empty); Stock Entry: before the overhead
+    # (which may use the Cost Center).
     "Work Order": {
-        "before_validate":
+        "before_validate": [
+            "pc_production.production_stage.apply_stage_defaults",
             "pc_production.pc_production.doctype.work_order.work_order.set_work_order_warehouses",
+        ],
     },
 
     "Stock Entry": {
-        "before_validate":
-            "pc_production.stock_entry.apply_monthly_production_overhead"
+        "before_validate": [
+            "pc_production.production_stage.apply_stage_defaults",
+            "pc_production.stock_entry.apply_monthly_production_overhead",
+        ],
     },
 
 

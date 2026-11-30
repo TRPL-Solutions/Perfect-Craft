@@ -287,10 +287,13 @@ def set_sales_officers(lines, filters):
 		if allowed is None:
 			line.factor = 1
 			line.officers = [sp for sp, _factor in shares if sp != UNASSIGNED]
+			# Every share, Unassigned included: they add up to the whole line (officer views).
+			line.shares = shares
 		else:
 			kept = [(sp, factor) for sp, factor in shares if sp in allowed]
 			line.factor = sum(factor for _sp, factor in kept)
 			line.officers = [sp for sp, _factor in kept]
+			line.shares = kept
 
 
 def get_quality_notes(lines, no_carton_label=None):
@@ -508,3 +511,278 @@ def get_ordered_brands(txt=""):
 	)
 	brands = frappe.get_all("Brand", filters={"name": ["like", f"%{txt}%"]}, fields=fields)
 	return sorted(brands, key=lambda d: (not cint(d.sort_order), cint(d.sort_order), d.name.lower()))
+
+
+# ============================================================
+# CONTINUOUS MONTH RANGE (Customer Sales Comparison, Interior Sindh City Wise Sales, Year Wise
+# Sale Summary, Sales Person Target Achievement)
+#
+# From Month + From Year to To Month + To Year as ONE range: Jul 2025 - Jul 2026 = 13 months,
+# Jan-25 and Jan-26 separate. (get_period above is the season model of the other reports.)
+# ============================================================
+
+# Multi-select filters of the sales comparison reports. "territory" is the Region filter (the
+# customer's Territory, sub-territories included), "item_group" the Sub-Category filter (Item
+# Group, sub-groups included), "city" the city of the customer's primary address.
+SALES_FILTERS = ("customer", "territory", "city", "sales_person", "brand", "sku", "item_group")
+
+
+def validate_range_filters(filters, multi_filters=SALES_FILTERS):
+	"""Company (mandatory, existing, allowed), the multi-select lists and the continuous range.
+
+	Returns the months of the range (see get_month_range).
+	"""
+	check_company(filters.get("company"))
+	for fieldname in multi_filters:
+		filters[fieldname] = get_list(filters.get(fieldname))
+	return get_month_range(filters)
+
+
+def check_company(company):
+	"""Company is mandatory, must exist and be allowed by the user's Company User Permissions."""
+	if not company:
+		frappe.throw(_("{0} is mandatory").format(_("Company")))
+	if not frappe.db.exists("Company", company):
+		frappe.throw(_("Company {0} does not exist").format(frappe.bold(company)))
+
+	from frappe.permissions import get_user_permissions
+
+	allowed = get_user_permissions(frappe.session.user).get("Company")
+	if allowed and company not in {d.get("doc") for d in allowed}:
+		frappe.throw(
+			_("You are not permitted to view reports of Company {0}").format(frappe.bold(company)),
+			frappe.PermissionError,
+		)
+
+
+def get_month_range(filters):
+	"""The continuous range's months: [{year, month, key (year, month), fieldname, label "Jan-25",
+	full_label "January 2025"}].
+
+	Sets filters.from_date / to_date to the first and last day of the range (whole months).
+	"""
+	start = (get_year(filters, "from_year"), get_month(filters, "from_month"))
+	end = (get_year(filters, "to_year"), get_month(filters, "to_month"))
+	if start > end:
+		frappe.throw(
+			_("{0} cannot be before {1}").format(
+				f"{calendar.month_name[end[1]]} {end[0]}", f"{calendar.month_name[start[1]]} {start[0]}"
+			),
+			title=_("Invalid Period"),
+		)
+
+	months = []
+	year, month = start
+	while (year, month) <= end:
+		months.append(
+			frappe._dict(
+				year=year,
+				month=month,
+				key=(year, month),
+				fieldname=f"m_{year}_{month:02d}",
+				label=f"{calendar.month_abbr[month]}-{str(year)[2:]}",
+				full_label=f"{calendar.month_name[month]} {year}",
+			)
+		)
+		year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+		if len(months) > MAX_YEARS * 12:
+			frappe.throw(_("Select at most {0} years").format(MAX_YEARS))
+
+	filters.from_date = getdate(f"{start[0]}-{start[1]:02d}-01")
+	filters.to_date = get_last_day(f"{end[0]}-{end[1]:02d}-01")
+	return months
+
+
+def range_label(months):
+	""""JAN TO JUL 2026", "JUL 2025 TO JUL 2026", "MAR 2026"."""
+	first, last = months[0], months[-1]
+	if first.key == last.key:
+		return f"{calendar.month_abbr[first.month]} {first.year}".upper()
+	if first.year == last.year:
+		return f"{calendar.month_abbr[first.month]} TO {calendar.month_abbr[last.month]} {last.year}".upper()
+	return f"{calendar.month_abbr[first.month]} {first.year} TO {calendar.month_abbr[last.month]} {last.year}".upper()
+
+
+def month_key(line):
+	posted = getdate(line.posting_date)
+	return (posted.year, posted.month)
+
+
+def selection_label(values, all_label, limit=3):
+	"""Heading text for a multi-select filter: "ALL REGIONS", "SOUTH PUNJAB", "A, B +2 MORE"."""
+	if not values:
+		return all_label
+	shown = ", ".join(values[:limit])
+	return shown if len(values) <= limit else _("{0} +{1} more").format(shown, len(values) - limit)
+
+
+# ============================================================
+# SALES FILTER OPTIONS (dependent, with "all" for Select All)
+# ============================================================
+
+OPTION_LIMIT, ALL_LIMIT = 50, 5000
+SALES_OPTION_DOCTYPES = ("Customer", "Territory", "City", "Sales Person", "Brand", "SKU", "Item Group")
+
+
+@frappe.whitelist()
+def get_sales_filter_options(
+	doctype, txt="", all=0, territory=None, city=None, brand=None, item_group=None, **kwargs
+):
+	"""Options of the sales reports' multi-select filters, narrowed by their parent filters:
+	Region -> City -> Customer, Brand / Sub-Category (Item Group) -> SKU.
+
+	Open to every desk user like get_filter_options (the reports have no roles and most users
+	cannot read these masters); returns names and labels only. all=1: every option (Select All,
+	and the check that drops child selections no longer valid after a parent changed).
+	"""
+	if doctype not in SALES_OPTION_DOCTYPES:
+		frappe.throw(_("Not allowed"), frappe.PermissionError)
+
+	txt = (txt or "").strip()
+	limit = ALL_LIMIT if cint(all) else OPTION_LIMIT
+	territories = descendants_of("Territory", get_list(territory)) if get_list(territory) else None
+	cities = {c.strip().lower() for c in get_list(city)} or None
+
+	if doctype in ("Territory", "Sales Person"):
+		conditions = {"name": ["like", f"%{txt}%"]}
+		if doctype == "Sales Person":
+			conditions["enabled"] = 1
+		return frappe.get_all(doctype, filters=conditions, order_by="lft asc", pluck="name", limit=limit)
+
+	if doctype == "Item Group":
+		return frappe.get_all(
+			"Item Group", filters={"name": ["like", f"%{txt}%"]}, pluck="name", order_by="lft asc", limit=limit
+		)
+
+	if doctype == "Brand":
+		return [{"value": d.name, "label": d.short_name or ""} for d in get_ordered_brands(txt)][:limit]
+
+	if doctype == "SKU":
+		return get_dependent_sku_options(txt, get_list(brand), get_list(item_group), limit)
+
+	if doctype == "City":
+		return get_dependent_cities(txt, territories, limit)
+
+	return get_dependent_customers(txt, territories, cities, limit)
+
+
+def get_customer_cities(customers=None, territories=None):
+	"""{customer: city} of the customers' primary (or first) addresses, as the reports use."""
+	conditions = {"disabled": 0}
+	if customers is not None:
+		conditions["name"] = ["in", list(customers) or [""]]
+	if territories is not None:
+		conditions["territory"] = ["in", territories or [""]]
+	rows = frappe.get_all(
+		"Customer", filters=conditions, fields=["name as customer", "territory", "customer_primary_address"]
+	)
+	if not rows:
+		return {}
+	set_customer_geography(rows)
+	return {row.customer: row.city for row in rows}
+
+
+def get_dependent_cities(txt, territories, limit):
+	if territories is None:
+		cities = get_filter_options("City", txt)
+	else:
+		cities = sorted(
+			{city for city in get_customer_cities(territories=territories).values() if city != "N/A"},
+			key=str.lower,
+		)
+		cities = [city for city in cities if txt.lower() in city.lower()]
+	return cities[:limit]
+
+
+def get_dependent_customers(txt, territories, cities, limit):
+	conditions = {"disabled": 0}
+	if territories is not None:
+		conditions["territory"] = ["in", territories or [""]]
+	if cities is not None:
+		in_city = [
+			customer
+			for customer, city in get_customer_cities(territories=territories).items()
+			if city.strip().lower() in cities
+		]
+		conditions["name"] = ["in", in_city or [""]]
+
+	customers = frappe.get_all(
+		"Customer",
+		filters=conditions,
+		or_filters={
+			"name": ["like", f"%{txt}%"],
+			"customer_name": ["like", f"%{txt}%"],
+			"custom_ac_code": ["like", f"%{txt}%"],
+		}
+		if txt
+		else None,
+		fields=["name", "customer_name", "custom_ac_code"],
+		order_by="customer_name asc",
+		limit=limit,
+	)
+	return [
+		{
+			"value": c.name,
+			"label": " · ".join(
+				part for part in ((c.custom_ac_code or "").strip(), c.customer_name if c.customer_name != c.name else "") if part
+			),
+		}
+		for c in customers
+	]
+
+
+def get_dependent_sku_options(txt, brands, item_groups, limit):
+	"""SKUs (labelled with their Item Group), only those of items of the selected Brands /
+	Sub-Categories when they are set."""
+	allowed = None
+	if brands or item_groups:
+		conditions = {"disabled": 0, "custom_sku": ["is", "set"]}
+		if brands:
+			conditions["brand"] = ["in", brands]
+		if item_groups:
+			conditions["item_group"] = ["in", descendants_of("Item Group", item_groups)]
+		allowed = set(frappe.get_all("Item", filters=conditions, pluck="custom_sku", distinct=True))
+
+	txt = txt.lower()
+	return [
+		{"value": d.name, "label": d.item_group or ""}
+		for d in get_ordered_skus()
+		if (txt in d.name.lower() or txt in (d.item_group or "").lower())
+		and (allowed is None or d.name in allowed)
+	][:limit]
+
+
+# ============================================================
+# REPORT DEFAULTS (Sales Report Settings)
+# ============================================================
+
+
+@frappe.whitelist()
+def get_report_defaults():
+	"""Configured filter defaults for the sales reports, validated: {company, brand, territory,
+	sales_person, item_group}. Records that no longer exist, disabled Sales Persons and Brands
+	are left out; nothing configured means "all" (empty lists)."""
+	defaults = frappe._dict(
+		company=frappe.defaults.get_user_default("Company") or frappe.defaults.get_global_default("company"),
+		brand=[],
+		territory=[],
+		sales_person=[],
+		item_group=[],
+	)
+	if defaults.company and not frappe.db.exists("Company", defaults.company):
+		defaults.company = None
+
+	if not frappe.db.exists("DocType", "Sales Report Settings"):
+		return defaults
+
+	from pc_production.pc_production.doctype.sales_report_settings.sales_report_settings import (
+		FILTER_DOCTYPES,
+		get_valid_defaults,
+	)
+
+	settings = frappe.get_cached_doc("Sales Report Settings")
+	if settings.default_company and frappe.db.exists("Company", settings.default_company):
+		defaults.company = settings.default_company
+	for doctype, values in get_valid_defaults(settings).items():
+		defaults[FILTER_DOCTYPES[doctype]] = values
+	return defaults

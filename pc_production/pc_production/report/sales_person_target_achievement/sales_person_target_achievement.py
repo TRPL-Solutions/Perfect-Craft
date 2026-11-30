@@ -1,104 +1,61 @@
 # Copyright (c) 2026, TRPL Solutions and contributors
 # For license information, please see license.txt
 
-"""Sales Person Target Achievement.
+"""Sales Person Target Achievement: the client's "SALES OFFICER TARGET ACHIEVEMENT" sheet.
 
-Target Qty   Sales Person -> Targets (Target Detail.target_qty, in cartons). The yearly
-             target is prorated to the selected dates by its Monthly Distribution (equal
-             1/12 per month when none) and by days for part months.
-Achieved Qty Submitted Sales Invoices in the date range (credit notes negative), split by
-             Sales Team allocated_percentage, converted to cartons through the item's
-             "Carton" UOM. Matched to the most specific targeted Item Group.
-Remarks      Payment status of the same invoices, from outstanding_amount (as of today).
+Per Sales Officer, Region or overall: one row per month of ONE continuous range (From Month +
+Year to To Month + Year, Jan-25 and Jan-26 apart) with Target, Achieved, Achievement %, Excess /
+Shortfall and Status, then TOTAL and AVERAGE PER MONTH.
+
+Target     Monthly Sales Target (Company, Sales Officer, Region, Month, Year). An officer's
+           targets in a month never overlap (see the DocType), so summing them never counts a
+           target twice. Region Wise: the targets whose Region lies in the block's region; targets
+           without a Region show under "N/A" (they cannot be placed in a region).
+Achieved   Submitted Sales Invoices of the month (credit notes negative), in cartons (the item's
+           "Carton" UOM; items without one are never counted, listed in the data check), split
+           over the invoice's Sales Team by allocated % (report_utils.get_invoice_lines: an invoice
+           is never counted twice, the part not allocated is "Unassigned"). Region = the
+           customer's Territory.
+           Sales Officer Wise: the officer's share. Region Wise: the sales of the region's
+           customers (with a Sales Officer filter: those officers' shares). Overall: all sales in
+           the filters.
+Month      Achievement % = Achieved / Target x 100, Excess / Shortfall = Achieved - Target,
+           Status Achieved (Achieved >= Target) / Not Achieved, only when the month has a positive
+           target; otherwise % and Excess stay empty and Status is "Target Not Set" (never 100%).
+TOTAL      Target and Achieved summed. Achievement % and Excess / Shortfall over the months WITH a
+           target only (Achieved in those months / their target), so untargeted sales never inflate
+           the percentage; the Status then says how many months had a target.
+AVERAGE    Target / Achieved / Excess per month = TOTAL / months in the range; % as TOTAL (never
+           an average of the monthly percentages).
+Blocks     Region Wise without a Region filter: the top-most regions that have targets (each sale
+           belongs to exactly one block, the rest under "Other Regions"); with the filter: the
+           selected regions.
 """
 
+import calendar
 from collections import defaultdict
-from itertools import groupby
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, date_diff, flt, get_first_day, get_last_day, getdate
+from frappe.utils import flt, getdate
 
 from pc_production.pc_production.report.sales_report.sales_report import (
+	NOT_AVAILABLE,
 	UNASSIGNED,
 	get_descendants,
-	get_shares,
 )
 
 CARTON = "Carton"
-GROUP_BY_SALES_PERSON = "Sales Person"
-GROUP_BY_ITEM_GROUP = "Sales Person and Item Group"
-RECEIVED, PARTIALLY_RECEIVED, NOT_RECEIVED = "Received", "Partially Received", "Not Received"
-# Monthly Distribution stores English month names; strftime("%B") would follow the locale.
-MONTHS = (
-	"January",
-	"February",
-	"March",
-	"April",
-	"May",
-	"June",
-	"July",
-	"August",
-	"September",
-	"October",
-	"November",
-	"December",
-)
-AMOUNT_TOLERANCE = 0.005
-
-
-def execute(filters=None):
-	filters = frappe._dict(filters or {})
-	validate_filters(filters)
-
-	currency = frappe.get_cached_value("Company", filters.company, "default_currency")
-	by_item_group = filters.group_by == GROUP_BY_ITEM_GROUP
-	tree = ItemGroupTree()
-
-	targets = get_targets(filters, tree)
-	lines = get_invoice_lines(filters, tree, currency)
-	rows = build_rows(targets, lines, tree, by_item_group)
-
-	has_unconverted = any(abs(row.unconverted_qty) > 1e-9 for row in rows)
-	return get_columns(by_item_group, has_unconverted), get_data(rows, by_item_group, currency)
-
-
-def validate_filters(filters):
-	for fieldname, label in (("company", "Company"), ("from_date", "From Date"), ("to_date", "To Date")):
-		if not filters.get(fieldname):
-			frappe.throw(_("{0} is mandatory").format(_(label)))
-
-	filters.from_date, filters.to_date = getdate(filters.from_date), getdate(filters.to_date)
-	if filters.from_date > filters.to_date:
-		frappe.throw(_("From Date cannot be after To Date"))
-
-	if filters.fiscal_year:
-		dates = frappe.db.get_value("Fiscal Year", filters.fiscal_year, ["year_start_date", "year_end_date"])
-		if not dates:
-			frappe.throw(_("Fiscal Year {0} does not exist").format(filters.fiscal_year))
-
-		start, end = getdate(dates[0]), getdate(dates[1])
-		if filters.from_date < start or filters.to_date > end:
-			frappe.throw(
-				_("From Date and To Date must be within Fiscal Year {0} ({1} to {2})").format(
-					filters.fiscal_year, frappe.format(start, "Date"), frappe.format(end, "Date")
-				)
-			)
-
-	if filters.group_by not in (GROUP_BY_SALES_PERSON, GROUP_BY_ITEM_GROUP):
-		filters.group_by = GROUP_BY_SALES_PERSON
 
 
 # ============================================================
-# FILTER HELPERS
-#
-# The report is open to every desk user (no roles, ref_doctype Item Group), but most of
-# them have no permission on Sales Person, Territory or Fiscal Year, so Link filters on
-# those would fail to search and validate. These filters are Autocomplete fields fed by
-# the names below: the same names the report itself shows.
+# SHARED WITH OTHER REPORTS (Recovery Report, Print Customer List, Ageing Report Single
+# Account, report_utils): unchanged.
 # ============================================================
+
 
 FILTER_DOCTYPES = ("Sales Person", "Territory", "Fiscal Year")
+
 
 
 @frappe.whitelist()
@@ -119,6 +76,7 @@ def get_filter_options(doctype, txt="", **kwargs):
 	return frappe.get_all(doctype, filters=conditions, order_by=order_by, limit=50, pluck="name")
 
 
+
 @frappe.whitelist()
 def get_fiscal_year_dates(fiscal_year):
 	dates = frappe.db.get_value(
@@ -126,74 +84,6 @@ def get_fiscal_year_dates(fiscal_year):
 	)
 	return dates or {}
 
-
-class ItemGroupTree:
-	def __init__(self):
-		self.nodes = {
-			d.name: (d.lft, d.rgt) for d in frappe.get_all("Item Group", fields=["name", "lft", "rgt"])
-		}
-		self.root = min(self.nodes, key=lambda name: self.nodes[name][0]) if self.nodes else None
-
-	def contains(self, ancestor, item_group):
-		"""True if item_group is ancestor or one of its descendants."""
-		if ancestor == item_group:
-			return True
-
-		parent, node = self.nodes.get(ancestor), self.nodes.get(item_group)
-		return bool(parent and node and parent[0] <= node[0] and node[1] <= parent[1])
-
-	def most_specific(self, item_group, candidates):
-		"""The deepest candidate group that contains item_group, or None."""
-		matches = [c for c in candidates if self.contains(c, item_group)]
-		return max(matches, key=lambda c: self.nodes.get(c, (0, 0))[0]) if matches else None
-
-
-def get_sales_person_scope(filters):
-	return set(get_descendants("Sales Person", filters.sales_person)) if filters.sales_person else None
-
-
-# ============================================================
-# TARGETS
-# ============================================================
-
-
-def get_targets(filters, tree):
-	"""{(sales_person, item_group): target qty prorated to the date range}.
-
-	A target without an Item Group covers every group and is keyed on the root group.
-	"""
-	fiscal_years = get_fiscal_years(filters)
-	if not fiscal_years:
-		return {}
-
-	conditions = {"parenttype": "Sales Person", "fiscal_year": ["in", list(fiscal_years)]}
-	scope = get_sales_person_scope(filters)
-	if scope is not None:
-		conditions["parent"] = ["in", list(scope)]
-
-	details = frappe.get_all(
-		"Target Detail",
-		filters=conditions,
-		fields=["parent", "item_group", "fiscal_year", "target_qty", "distribution_id"],
-	)
-
-	if filters.item_group:
-		# A target for all groups (or a parent group) cannot be split down to the filtered group.
-		details = [d for d in details if d.item_group and tree.contains(filters.item_group, d.item_group)]
-
-	distributions = get_distributions({d.distribution_id for d in details if d.distribution_id})
-	targets = defaultdict(float)
-
-	for d in details:
-		year_start, year_end = fiscal_years[d.fiscal_year]
-		share = get_period_share(
-			max(filters.from_date, year_start),
-			min(filters.to_date, year_end),
-			distributions.get(d.distribution_id) if d.distribution_id else None,
-		)
-		targets[(d.parent, d.item_group or tree.root)] += flt(d.target_qty) * share
-
-	return targets
 
 
 def get_fiscal_years(filters):
@@ -222,154 +112,6 @@ def get_fiscal_years(filters):
 	return {fy.name: (getdate(fy.year_start_date), getdate(fy.year_end_date)) for fy in years}
 
 
-def get_distributions(names):
-	"""{distribution: {month name: percentage}}"""
-	if not names:
-		return {}
-
-	distributions = {name: defaultdict(float) for name in names}
-	for d in frappe.get_all(
-		"Monthly Distribution Percentage",
-		filters={"parenttype": "Monthly Distribution", "parent": ["in", list(names)]},
-		fields=["parent", "month", "percentage_allocation"],
-	):
-		distributions[d.parent][(d.month or "").strip().title()] += flt(d.percentage_allocation)
-
-	return distributions
-
-
-def get_period_share(start, end, percentages=None):
-	"""Fraction of a yearly target that falls between start and end (both inclusive).
-
-	Each month contributes its Monthly Distribution percentage (100/12 without one),
-	scaled by the share of its days inside the range.
-	"""
-	share = 0.0
-	month_start = get_first_day(start)
-
-	while month_start <= end:
-		month_end = get_last_day(month_start)
-		days = date_diff(min(end, month_end), max(start, month_start)) + 1
-		if percentages is None:
-			month_percentage = 100 / 12
-		else:
-			month_percentage = percentages.get(MONTHS[month_start.month - 1], 0)
-
-		share += month_percentage / 100 * days / month_end.day
-		month_start = add_days(month_end, 1)
-
-	return share
-
-
-# ============================================================
-# ACHIEVED (SALES INVOICES)
-# ============================================================
-
-
-def get_invoice_lines(filters, tree, currency):
-	"""Submitted invoice items with carton qty, payment amounts and salesperson shares."""
-	conditions = [
-		"si.docstatus = 1",
-		"si.company = %(company)s",
-		"si.posting_date between %(from_date)s and %(to_date)s",
-	]
-	values = {"company": filters.company, "from_date": filters.from_date, "to_date": filters.to_date}
-
-	if filters.territory:
-		values["territories"] = get_descendants("Territory", filters.territory)
-		conditions.append("si.territory in %(territories)s")
-
-	lines = frappe.db.sql(
-		f"""
-		select
-			si.name as invoice, si.party_account_currency, si.conversion_rate,
-			si.grand_total, si.rounded_total, si.base_grand_total, si.base_rounded_total,
-			si.base_net_total, si.outstanding_amount,
-			sii.item_code, sii.item_group, sii.stock_qty, sii.base_net_amount
-		from `tabSales Invoice` si
-		inner join `tabSales Invoice Item` sii on sii.parent = si.name and sii.parenttype = 'Sales Invoice'
-		where {" and ".join(conditions)}
-		order by si.posting_date, si.name, sii.idx
-		""",
-		values,
-		as_dict=True,
-	)
-
-	if not lines:
-		return []
-
-	# Counted before the Item Group filter, so a line's payment share stays the same.
-	line_count = defaultdict(int)
-	for line in lines:
-		line_count[line.invoice] += 1
-
-	if filters.item_group:
-		lines = [line for line in lines if tree.contains(filters.item_group, line.item_group)]
-
-	shares = get_invoice_shares({line.invoice for line in lines}, get_sales_person_scope(filters))
-	factors = get_carton_factors({line.item_code for line in lines})
-
-	result = []
-	for line in lines:
-		line.shares = shares.get(line.invoice)
-		if not line.shares:
-			continue
-
-		factor = factors.get(line.item_code)
-		line.cartons = flt(line.stock_qty) / factor if factor else 0
-		line.unconverted_qty = 0 if factor else flt(line.stock_qty)
-
-		payable, outstanding = get_invoice_payable(line, currency)
-		if flt(line.base_net_total):
-			portion = flt(line.base_net_amount) / flt(line.base_net_total)
-		else:
-			portion = 1 / line_count[line.invoice]
-		line.invoiced = payable * portion
-		line.outstanding = outstanding * portion
-		result.append(line)
-
-	return result
-
-
-def get_invoice_payable(invoice, currency):
-	"""(amount payable, outstanding) in company currency.
-
-	outstanding_amount is kept in the party account currency against the rounded total
-	(grand total when rounding is disabled).
-	"""
-	if invoice.party_account_currency and invoice.party_account_currency != currency:
-		rate = flt(invoice.conversion_rate) or 1
-		payable = flt(invoice.rounded_total) or flt(invoice.grand_total)
-		return payable * rate, flt(invoice.outstanding_amount) * rate
-
-	payable = flt(invoice.base_rounded_total) or flt(invoice.base_grand_total)
-	return payable, flt(invoice.outstanding_amount)
-
-
-def get_invoice_shares(invoices, scope):
-	"""{invoice: [(sales_person, factor)]} without the unassigned part."""
-	if not invoices:
-		return {}
-
-	teams = defaultdict(list)
-	for d in frappe.get_all(
-		"Sales Team",
-		filters={"parenttype": "Sales Invoice", "parent": ["in", list(invoices)]},
-		fields=["parent", "sales_person", "allocated_percentage"],
-		order_by="idx asc",
-	):
-		teams[d.parent].append((d.sales_person, flt(d.allocated_percentage)))
-
-	shares = {}
-	for invoice in invoices:
-		shares[invoice] = [
-			(sp, factor)
-			for sp, factor in get_shares(teams.get(invoice, []))
-			if sp != UNASSIGNED and (scope is None or sp in scope)
-		]
-
-	return shares
-
 
 def get_carton_factors(item_codes):
 	"""{item_code: stock units per Carton} for items that have a Carton UOM."""
@@ -393,185 +135,407 @@ def get_carton_factors(item_codes):
 	return factors
 
 
+def ru():
+	"""report_utils, imported when first used: it imports this module back (get_carton_factors,
+	and get_filter_options through Recovery Report), so a module level import would be circular."""
+	from pc_production.pc_production import report_utils
+
+	return report_utils
+
+QTY_TOLERANCE = 0.0005  # = report_utils.QTY_TOLERANCE
+OFFICER_WISE, REGION_WISE, OVERALL = "Sales Officer Wise", "Region Wise", "Overall"
+VIEWS = (OFFICER_WISE, REGION_WISE, OVERALL)
+ACHIEVED, NOT_ACHIEVED, TARGET_NOT_SET = "Achieved", "Not Achieved", "Target Not Set"
+OTHER_REGIONS = "Other Regions"
+MONTHS = tuple(calendar.month_name)[1:]
+
+
+def execute(filters=None):
+	filters = frappe._dict(filters or {})
+	months = ru().validate_range_filters(filters, ("sales_person", "territory"))
+	view = filters.get("report_view") if filters.get("report_view") in VIEWS else OFFICER_WISE
+
+	targets = get_targets(filters, months)
+	lines = ru().get_invoice_lines(filters)
+	quality = ru().get_quality_notes(lines, _("no Carton UOM (not counted)")) if lines else ""
+	lines = [line for line in lines if not line.unconverted_qty]
+
+	blocks = get_blocks(view, filters, targets, lines)
+	data = get_data(blocks, months, filters, view, quality)
+	return get_columns(), data
+
+
 # ============================================================
-# ROWS
+# TARGETS
 # ============================================================
 
 
-def build_rows(targets, lines, tree, by_item_group):
-	rows = {}
-	targeted_groups = defaultdict(list)
+def get_targets(filters, months):
+	"""[{sales_person, territory, key (year, month), target_qty}] of the range and filters."""
+	periods = {(str(m.year), MONTHS[m.month - 1]): m.key for m in months}
+	conditions = {
+		"company": filters.company,
+		"year": ["in", list({year for year, _month in periods})],
+	}
+	if filters.sales_person:
+		conditions["sales_person"] = ["in", list({d for sp in filters.sales_person for d in get_descendants("Sales Person", sp)})]
+	rows = frappe.get_all(
+		"Monthly Sales Target",
+		filters=conditions,
+		fields=["name", "sales_person", "territory", "year", "month", "target_qty"],
+	)
 
-	def get_row(sales_person, item_group):
-		key = (sales_person, item_group if by_item_group else None)
-		if key not in rows:
-			rows[key] = frappe._dict(
-				sales_person=sales_person,
-				item_group=key[1],
-				target_qty=0,
-				achieved_qty=0,
-				unconverted_qty=0,
-				invoiced=0,
-				outstanding=0,
-				invoices=set(),
-			)
-		return rows[key]
-
-	for (sales_person, item_group), qty in targets.items():
-		get_row(sales_person, item_group).target_qty += qty
-		targeted_groups[sales_person].append(item_group)
-
-	for line in lines:
-		for sales_person, factor in line.shares:
-			item_group = tree.most_specific(line.item_group, targeted_groups.get(sales_person, []))
-			row = get_row(sales_person, item_group or line.item_group)
-			row.achieved_qty += line.cartons * factor
-			row.unconverted_qty += line.unconverted_qty * factor
-			row.invoiced += line.invoiced * factor
-			row.outstanding += line.outstanding * factor
-			row.invoices.add(line.invoice)
-
-	return sorted(rows.values(), key=lambda r: (r.sales_person.lower(), (r.item_group or "").lower()))
+	in_scope = region_scope(filters)
+	targets = []
+	for row in rows:
+		key = periods.get((str(row.year), row.month))
+		if key is None:
+			continue
+		if in_scope is not None and row.territory not in in_scope:
+			# A Region filter cannot place targets of other regions (or without a region).
+			continue
+		row.key = key
+		targets.append(row)
+	return targets
 
 
-def get_data(rows, by_item_group, currency):
-	data = []
-	total = new_totals()
-
-	for sales_person, group in groupby(rows, key=lambda r: r.sales_person):
-		group = list(group)
-		subtotal = new_totals()
-
-		for row in group:
-			data.append(make_line(row, "item_group" if by_item_group else "sales_person", currency))
-			add_to(subtotal, row)
-			add_to(total, row)
-
-		if by_item_group:
-			subtotal.sales_person = _("{0} Total").format(sales_person)
-			data.append(make_line(subtotal, "sales_person_total", currency, bold=1))
-
-	if data:
-		total.sales_person = _("Total")
-		data.append(make_line(total, "grand_total", currency, bold=1))
-
-	return data
+def region_scope(filters):
+	if not filters.territory:
+		return None
+	return {d for name in filters.territory for d in get_descendants("Territory", name)}
 
 
-def new_totals():
+# ============================================================
+# BLOCKS
+# ============================================================
+
+
+def get_blocks(view, filters, targets, lines):
+	"""[{label, heading, target {month: qty}, achieved {month: qty}, officers_without_target}]."""
+	if view == OVERALL:
+		block = new_block(
+			_("OVERALL ({0})").format(ru().selection_label(filters.territory, _("ALL REGIONS")).upper()), ""
+		)
+		for t in targets:
+			block.target[t.key] += flt(t.target_qty)
+		for line in lines:
+			for _sp, share in line.shares:
+				block.achieved[ru().month_key(line)] += flt(line.cartons) * flt(share)
+		return [block]
+
+	if view == OFFICER_WISE:
+		return get_officer_blocks(filters, targets, lines)
+	return get_region_blocks(filters, targets, lines)
+
+
+def new_block(heading, label):
 	return frappe._dict(
-		sales_person=None,
-		item_group=None,
-		target_qty=0,
-		achieved_qty=0,
-		unconverted_qty=0,
-		invoiced=0,
-		outstanding=0,
-		invoices=set(),
+		heading=heading, label=label, target=defaultdict(float), achieved=defaultdict(float)
 	)
 
 
-def add_to(totals, row):
-	for field in ("target_qty", "achieved_qty", "unconverted_qty", "invoiced", "outstanding"):
-		totals[field] += row[field]
-	totals.invoices |= row.invoices
+def get_officer_blocks(filters, targets, lines):
+	blocks = {}
+
+	def block(sales_person):
+		if sales_person not in blocks:
+			blocks[sales_person] = new_block(_("S/O {0}").format(sales_person).upper(), sales_person)
+		return blocks[sales_person]
+
+	for sp in filters.sales_person:
+		if not frappe.db.get_value("Sales Person", sp, "is_group"):
+			block(sp)
+	for t in targets:
+		block(t.sales_person).target[t.key] += flt(t.target_qty)
+	for line in lines:
+		for sp, share in line.shares:
+			block(sp or UNASSIGNED).achieved[ru().month_key(line)] += flt(line.cartons) * flt(share)
+
+	def order(b):
+		return (b.label == UNASSIGNED, b.label.lower())
+
+	return sorted(
+		(b for b in blocks.values() if b.target or any(abs(v) >= QTY_TOLERANCE for v in b.achieved.values()) or b.label in filters.sales_person),
+		key=order,
+	)
 
 
-def make_line(row, row_type, currency, bold=0):
-	line = {
-		"row_type": row_type,
-		"sales_person": row.sales_person,
-		"item_group": row.item_group,
-		"target_qty": row.target_qty,
-		"achieved_qty": row.achieved_qty,
-		"achievement": flt(row.achieved_qty * 100 / row.target_qty, 2) if row.target_qty else None,
-		"invoiced_amount": row.invoiced,
-		"received_amount": row.invoiced - row.outstanding,
-		"outstanding_amount": row.outstanding,
-		"remarks": get_remarks(row),
-		"unconverted_qty": row.unconverted_qty,
-		"currency": currency,
+def get_region_blocks(filters, targets, lines):
+	"""Each sale and each target in exactly one block."""
+	if filters.territory:
+		roots = list(dict.fromkeys(filters.territory))
+		# A selected region inside another selected one is covered by the outer one.
+		roots = [r for r in roots if not any(o != r and is_inside(r, o) for o in roots)]
+		other = None
+	else:
+		roots = top_most({t.territory for t in targets if t.territory})
+		other = OTHER_REGIONS
+
+	members = {root: set(get_descendants("Territory", root)) for root in roots}
+
+	def root_of(territory):
+		for root, names in members.items():
+			if territory in names:
+				return root
+		return None
+
+	blocks = {root: new_block(_("REGION: {0}").format(root).upper(), root) for root in roots}
+	extra = {}
+
+	def other_block(label):
+		if label not in extra:
+			extra[label] = new_block(_("REGION: {0}").format(_(label)).upper(), label)
+		return extra[label]
+
+	for t in targets:
+		root = root_of(t.territory) if t.territory else None
+		if root:
+			blocks[root].target[t.key] += flt(t.target_qty)
+		elif not t.territory:
+			other_block(NOT_AVAILABLE).target[t.key] += flt(t.target_qty)
+		elif other:
+			other_block(other).target[t.key] += flt(t.target_qty)
+
+	for line in lines:
+		root = root_of(line.territory)
+		qty = flt(line.cartons) * sum(flt(share) for _sp, share in line.shares)
+		if root:
+			blocks[root].achieved[ru().month_key(line)] += qty
+		elif other:
+			other_block(other if line.territory else NOT_AVAILABLE).achieved[ru().month_key(line)] += qty
+
+	return list(blocks.values()) + sorted(extra.values(), key=lambda b: b.label)
+
+
+def is_inside(name, ancestor):
+	return name in get_descendants("Territory", ancestor)
+
+
+def top_most(territories):
+	return sorted(
+		t for t in territories if not any(o != t and is_inside(t, o) for o in territories)
+	)
+
+
+# ============================================================
+# DATA
+# ============================================================
+
+
+def month_values(target, achieved):
+	target, achieved = flt(target), flt(achieved)
+	if target > QTY_TOLERANCE:
+		return {
+			"target": target,
+			"achieved": achieved,
+			"achievement_pct": achieved / target * 100,
+			"excess": achieved - target,
+			"status": ACHIEVED if achieved >= target - QTY_TOLERANCE else NOT_ACHIEVED,
+		}
+	return {
+		"target": target if target else None,
+		"achieved": achieved,
+		"achievement_pct": None,
+		"excess": None,
+		"status": TARGET_NOT_SET,
 	}
-	if bold:
-		line["bold"] = 1
-	return line
 
 
-def get_remarks(row):
-	if not row.invoices:
-		return ""
+def get_data(blocks, months, filters, view, quality):
+	title = _("SALES OFFICER TARGET ACHIEVEMENT ({0})").format(ru().range_label(months))
+	count = len(months)
+	data = []
+	totals = []
 
-	if row.outstanding <= AMOUNT_TOLERANCE:
-		return _(RECEIVED)
-	if row.outstanding >= row.invoiced - AMOUNT_TOLERANCE:
-		return _(NOT_RECEIVED)
-	return _(PARTIALLY_RECEIVED)
+	for idx, block in enumerate(blocks):
+		data.append({"row_type": "heading", "month": block.heading, "bold": 1, "block": idx})
+		targeted_target = targeted_achieved = 0.0
+		targeted_months = 0
+		for m in months:
+			values = month_values(block.target.get(m.key), block.achieved.get(m.key))
+			if values["status"] != TARGET_NOT_SET:
+				targeted_target += values["target"]
+				targeted_achieved += values["achieved"]
+				targeted_months += 1
+			data.append({"row_type": "line", "month": m.label, "block": idx, **round_values(values)})
 
+		total_target = sum(flt(block.target.get(m.key)) for m in months)
+		total_achieved = sum(flt(block.achieved.get(m.key)) for m in months)
+		if targeted_months:
+			pct = targeted_achieved / targeted_target * 100
+			excess = targeted_achieved - targeted_target
+			status = ACHIEVED if targeted_achieved >= targeted_target - QTY_TOLERANCE else NOT_ACHIEVED
+			coverage = (
+				_("{0} of {1} months targeted").format(targeted_months, count) if targeted_months < count else ""
+			)
+		else:
+			pct = excess = None
+			status, coverage = TARGET_NOT_SET, ""
 
-def get_columns(by_item_group, has_unconverted):
-	columns = [{"label": _("Sales Person"), "fieldname": "sales_person", "fieldtype": "Data", "width": 200}]
+		total_row = {
+			"row_type": "total",
+			"month": _("TOTAL"),
+			"bold": 1,
+			"block": idx,
+			"target": total_target,
+			"achieved": total_achieved,
+			"achievement_pct": pct,
+			"excess": excess,
+			"status": f"{_(status)} ({coverage})" if coverage else _(status),
+			"coverage": coverage,
+		}
+		average_row = {
+			"row_type": "average",
+			"month": _("Average Per Month Sales"),
+			"bold": 1,
+			"block": idx,
+			"target": total_target / count,
+			"achieved": total_achieved / count,
+			"achievement_pct": pct,
+			"excess": excess / count if excess is not None else None,
+			"status": total_row["status"],
+		}
+		data += [round_values(total_row), round_values(average_row)]
+		totals.append(total_row)
 
-	if by_item_group:
-		columns.append(
-			{"label": _("Item Group"), "fieldname": "item_group", "fieldtype": "Data", "width": 180}
+	if data:
+		heading = data[0]
+		heading.update(
+			{
+				# Read by the print: title, period and notes.
+				"report_title": title,
+				"period_label": ru().range_label(months),
+				"quality_notes": quality,
+				"coverage_note": coverage_note(totals),
+				"report_view": view,
+			}
 		)
+	return data
 
-	columns += [
+
+def coverage_note(totals):
+	partial = [t["coverage"] for t in totals if t.get("coverage")]
+	if not partial:
+		return ""
+	return _(
+		"Some months have no target: TOTAL Achievement % and Excess / Shortfall cover only the months with a target."
+	)
+
+
+def round_values(row):
+	for key, value in row.items():
+		if isinstance(value, float) and abs(value) < QTY_TOLERANCE:
+			row[key] = 0.0
+	return row
+
+
+def get_columns():
+	return [
+		{"label": _("Month"), "fieldname": "month", "fieldtype": "Data", "width": 220},
+		{"label": _("Target Cartons"), "fieldname": "target", "fieldtype": "Float", "precision": 0, "width": 120},
+		{"label": _("Achieved (Cartons)"), "fieldname": "achieved", "fieldtype": "Float", "precision": 0, "width": 130},
 		{
-			"label": _("Target Qty (Ctn)"),
-			"fieldname": "target_qty",
-			"fieldtype": "Float",
-			"precision": 2,
-			"width": 130,
-		},
-		{
-			"label": _("Achieved Qty (Ctn)"),
-			"fieldname": "achieved_qty",
-			"fieldtype": "Float",
-			"precision": 2,
-			"width": 140,
-		},
-		{
-			"label": _("Achievement %"),
-			"fieldname": "achievement",
+			"label": _("Achievement (%)"),
+			"fieldname": "achievement_pct",
 			"fieldtype": "Percent",
 			"precision": 2,
 			"width": 120,
+			"description": _("Achieved / Target x 100 (TOTAL: months with a target only)"),
 		},
 		{
-			"label": _("Invoiced Amount"),
-			"fieldname": "invoiced_amount",
-			"fieldtype": "Currency",
-			"options": "currency",
+			"label": _("+ Excess / (-) Shortfall"),
+			"fieldname": "excess",
+			"fieldtype": "Float",
+			"precision": 0,
 			"width": 140,
+			"description": _("Achieved - Target"),
 		},
-		{
-			"label": _("Received Amount"),
-			"fieldname": "received_amount",
-			"fieldtype": "Currency",
-			"options": "currency",
-			"width": 140,
-		},
-		{
-			"label": _("Outstanding"),
-			"fieldname": "outstanding_amount",
-			"fieldtype": "Currency",
-			"options": "currency",
-			"width": 140,
-		},
-		{"label": _("Remarks"), "fieldname": "remarks", "fieldtype": "Data", "width": 150},
+		{"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 300},
 	]
 
-	if has_unconverted:
-		# Items without a Carton UOM: shown in stock UOM instead of being mixed into cartons.
-		columns.append(
+
+# ============================================================
+# TARGET ENTRY FROM THE REPORT (permission-checked: normal document insert / save)
+# ============================================================
+
+
+@frappe.whitelist()
+def get_month_targets(company, sales_person, from_month, from_year, to_month, to_year, territory=None):
+	"""[{year, month, label, name, target_qty}] for every month of the range (name None: not set)."""
+	frappe.has_permission("Monthly Sales Target", "read", throw=True)
+	filters = frappe._dict(
+		company=company, from_month=from_month, from_year=from_year, to_month=to_month, to_year=to_year
+	)
+	months = ru().validate_range_filters(filters, ())
+	existing = {
+		(str(d.year), d.month): d
+		for d in frappe.get_all(
+			"Monthly Sales Target",
+			filters={
+				"company": company,
+				"sales_person": sales_person,
+				"territory": territory or ["is", "not set"],
+				"year": ["in", list({str(m.year) for m in months})],
+			},
+			fields=["name", "year", "month", "target_qty"],
+		)
+	}
+	result = []
+	for m in months:
+		d = existing.get((str(m.year), MONTHS[m.month - 1]))
+		result.append(
 			{
-				"label": _("Qty without Carton UOM"),
-				"fieldname": "unconverted_qty",
-				"fieldtype": "Float",
-				"precision": 2,
-				"width": 170,
+				"year": str(m.year),
+				"month": MONTHS[m.month - 1],
+				"label": m.full_label,
+				"name": d.name if d else None,
+				"target_qty": flt(d.target_qty) if d else None,
 			}
 		)
+	return result
 
-	return columns
+
+@frappe.whitelist(methods=["POST"])
+def save_month_targets(company, sales_person, rows, territory=None):
+	"""Create or update the officer's monthly targets: rows [{year, month, target_qty}]; a blank
+	target leaves that month unchanged. Normal document insert / save: permissions and validation
+	(duplicates, overlaps, negative targets) apply."""
+	rows = frappe.parse_json(rows) or []
+	created = updated = 0
+	for row in rows:
+		row = frappe._dict(row)
+		if row.get("target_qty") in (None, ""):
+			continue
+		name = frappe.db.get_value(
+			"Monthly Sales Target",
+			{
+				"company": company,
+				"sales_person": sales_person,
+				"territory": territory or ["is", "not set"],
+				"year": str(row.year),
+				"month": row.month,
+			},
+		)
+		if name:
+			doc = frappe.get_doc("Monthly Sales Target", name)
+			if flt(doc.target_qty) == flt(row.target_qty):
+				continue
+			doc.target_qty = flt(row.target_qty)
+			doc.save()
+			updated += 1
+		else:
+			if not frappe.db.exists("Year", str(row.year)):
+				frappe.throw(_("Year {0} does not exist: create it in the Year list first").format(row.year))
+			frappe.get_doc(
+				{
+					"doctype": "Monthly Sales Target",
+					"company": company,
+					"sales_person": sales_person,
+					"territory": territory or None,
+					"year": str(row.year),
+					"month": row.month,
+					"target_qty": flt(row.target_qty),
+				}
+			).insert()
+			created += 1
+	return {"created": created, "updated": updated}
