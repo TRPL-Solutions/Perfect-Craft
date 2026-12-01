@@ -343,6 +343,17 @@ fixtures = [
                     "custom_production_section_2",
                     "custom_production_cost_center",
                     "custom_production_column_2",
+                    # Read-only totals below the Vouchers and Receipt Items tables
+                    "custom_vouchers_totals_section",
+                    "custom_total_grand_total",
+                    "custom_vouchers_totals_column",
+                    "custom_vouchers_totals_column_2",
+                    "custom_items_totals_section",
+                    "custom_total_qty",
+                    "custom_items_totals_column",
+                    "custom_total_amount",
+                    "custom_items_totals_column_2",
+                    "custom_total_applicable_charges",
                 ],
             ],
         ],
@@ -388,11 +399,7 @@ doctype_js = {
         "public/js/production_stage_defaults.js",
     ],
     # Production mode: fetches the month's Manufacture Stock Entries of a Cost Center
-    "Landed Cost Voucher": [
-        # Footer totals of child table columns (display only)
-        "public/js/grid_totals.js",
-        "public/js/landed_cost_voucher.js",
-    ],
+    "Landed Cost Voucher": "public/js/landed_cost_voucher.js",
 }
 
 
@@ -489,6 +496,13 @@ doc_events = {
     "BOM": {
         "before_validate":
             "pc_production.pc_production.doctype.bom.bom.sync_raw_material_and_scrap"
+    },
+
+
+    # Read-only totals of the Vouchers and Receipt Items tables (after ERPNext's
+    # validate has distributed the charges)
+    "Landed Cost Voucher": {
+        "validate": "pc_production.landed_cost_voucher.set_totals",
     },
 }
 

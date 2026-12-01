@@ -24,14 +24,20 @@ frappe.ui.form.on("Landed Cost Voucher", {
 	},
 
 	refresh(frm) {
-		// Footer totals (display only). Landed Cost (taxes) and Vendor Invoices are left out:
-		// their totals already show below them (Total Landed Cost, Total Vendor Invoices Cost),
-		// and the Landed Cost Amount column can be in different account currencies.
-		pc_grid_totals.setup(frm, {
-			purchase_receipts: ["grand_total"],
-			items: ["qty", "amount", "applicable_charges"],
+		// Rows change without a field event too (Get Items, the charges being redistributed,
+		// refresh_field): every grid refresh ends with wrapper.trigger("change")
+		Object.keys(PC_LCV_TOTAL_TABLES).forEach((table) => {
+			const grid = frm.fields_dict[table] && frm.fields_dict[table].grid;
+			if (!grid || !grid.wrapper) return;
+			grid.wrapper.off("change.pc_lcv_totals").on("change.pc_lcv_totals", () => {
+				pc_schedule_lcv_totals(frm);
+			});
 		});
+		pc_set_lcv_totals(frm);
 	},
+
+	validate: pc_set_lcv_totals,
+	distribute_charges_based_on: pc_schedule_lcv_totals,
 
 	custom_production(frm) {
 		if (frm.doc.custom_production && !frm.doc.custom_production_year) {
@@ -45,6 +51,53 @@ frappe.ui.form.on("Landed Cost Voucher", {
 	custom_production_year: pc_fetch_production_entries,
 	custom_production_cost_center: pc_fetch_production_entries,
 });
+
+// Read-only totals below the Vouchers and Receipt Items tables: {field: [table, column]}.
+// The server sets the same totals on save (pc_production.landed_cost_voucher.set_totals).
+const PC_LCV_TOTALS = {
+	custom_total_grand_total: ["purchase_receipts", "grand_total"],
+	custom_total_qty: ["items", "qty"],
+	custom_total_amount: ["items", "amount"],
+	custom_total_applicable_charges: ["items", "applicable_charges"],
+};
+const PC_LCV_TOTAL_TABLES = { purchase_receipts: 1, items: 1 };
+
+frappe.ui.form.on("Landed Cost Purchase Receipt", {
+	grand_total: pc_schedule_lcv_totals,
+	purchase_receipts_add: pc_schedule_lcv_totals,
+	purchase_receipts_remove: pc_schedule_lcv_totals,
+});
+
+frappe.ui.form.on("Landed Cost Item", {
+	qty: pc_schedule_lcv_totals,
+	amount: pc_schedule_lcv_totals,
+	applicable_charges: pc_schedule_lcv_totals,
+	items_add: pc_schedule_lcv_totals,
+	items_remove: pc_schedule_lcv_totals,
+});
+
+function pc_schedule_lcv_totals(frm) {
+	clearTimeout(frm._pc_lcv_totals_timer);
+	frm._pc_lcv_totals_timer = setTimeout(() => pc_set_lcv_totals(frm), 50);
+}
+
+function pc_set_lcv_totals(frm) {
+	// A submitted voucher keeps its saved totals
+	if (frm.doc.docstatus !== 0) return;
+
+	const values = {};
+	Object.entries(PC_LCV_TOTALS).forEach(([field, [table, column]]) => {
+		if (!frm.fields_dict[field]) return;
+		let total = 0;
+		(frm.doc[table] || []).forEach((row) => (total += flt(row[column])));
+		total = flt(total, precision(field, frm.doc));
+		// Also when empty, so an empty table shows 0 instead of a hidden read-only field
+		if (frm.doc[field] == null || flt(frm.doc[field], precision(field, frm.doc)) !== total) {
+			values[field] = total;
+		}
+	});
+	if (Object.keys(values).length) frm.set_value(values);
+}
 
 function pc_fetch_production_entries(frm) {
 	const d = frm.doc;

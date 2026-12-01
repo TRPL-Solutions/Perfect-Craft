@@ -2,7 +2,7 @@ import calendar
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 MONTHS = [
 	"January",
@@ -49,3 +49,20 @@ def get_production_stock_entries(company: str, month: str, year: str, cost_cente
 		fields=["name", "posting_date", "total_incoming_value as grand_total"],
 		order_by="posting_date asc, posting_time asc, name asc",
 	)
+
+
+# Read-only totals shown below the Vouchers and Receipt Items tables: {field: (table, column)}
+TOTAL_FIELDS = {
+	"custom_total_grand_total": ("purchase_receipts", "grand_total"),
+	"custom_total_qty": ("items", "qty"),
+	"custom_total_amount": ("items", "amount"),
+	"custom_total_applicable_charges": ("items", "applicable_charges"),
+}
+
+
+def set_totals(doc, method=None):
+	"""validate: sum the child table columns into the total fields, so the saved totals never
+	depend on the browser. Runs after ERPNext's validate has distributed the charges."""
+	for field, (table, column) in TOTAL_FIELDS.items():
+		if doc.meta.has_field(field):
+			doc.set(field, flt(sum(flt(row.get(column)) for row in doc.get(table)), doc.precision(field)))
