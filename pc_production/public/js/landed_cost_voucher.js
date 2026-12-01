@@ -2,11 +2,35 @@
 // fill Vouchers with the month's submitted Manufacture Stock Entries of that
 // Cost Center, then their items into Receipt Items (the standard "Get Items").
 
+// ERPNext's Landed Cost Voucher controller runs this.trigger("set_applicable_charges_for_item") in
+// items_remove, but the controller (frappe.ui.form.Controller) has no trigger() method. Removing a
+// Receipt Items row threw "this.trigger is not a function", and the Applicable Charges were not
+// redistributed over the remaining rows until the next save. Call that same ERPNext method directly
+// (this file is loaded right after ERPNext's form script, and cscript inherits this prototype).
+if (
+	erpnext.stock.LandedCostVoucher &&
+	typeof erpnext.stock.LandedCostVoucher.prototype.trigger !== "function"
+) {
+	erpnext.stock.LandedCostVoucher.prototype.items_remove = function () {
+		this.set_applicable_charges_for_item();
+	};
+}
+
 frappe.ui.form.on("Landed Cost Voucher", {
 	setup(frm) {
 		frm.set_query("custom_production_cost_center", () => ({
 			filters: { company: frm.doc.company, is_group: 0 },
 		}));
+	},
+
+	refresh(frm) {
+		// Footer totals (display only). Landed Cost (taxes) and Vendor Invoices are left out:
+		// their totals already show below them (Total Landed Cost, Total Vendor Invoices Cost),
+		// and the Landed Cost Amount column can be in different account currencies.
+		pc_grid_totals.setup(frm, {
+			purchase_receipts: ["grand_total"],
+			items: ["qty", "amount", "applicable_charges"],
+		});
 	},
 
 	custom_production(frm) {

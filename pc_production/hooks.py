@@ -388,7 +388,11 @@ doctype_js = {
         "public/js/production_stage_defaults.js",
     ],
     # Production mode: fetches the month's Manufacture Stock Entries of a Cost Center
-    "Landed Cost Voucher": "public/js/landed_cost_voucher.js",
+    "Landed Cost Voucher": [
+        # Footer totals of child table columns (display only)
+        "public/js/grid_totals.js",
+        "public/js/landed_cost_voucher.js",
+    ],
 }
 
 
