@@ -1,7 +1,8 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// Monthly target vs achieved cartons per Sales Officer, Region or overall (Monthly Sales Target).
+// Monthly target vs achieved cartons per Sales Officer, Region or overall (Monthly Sales Target);
+// City Wise: per Sales Officer and target city over the range, with the sales per Area.
 // Filters: sales_filters_common.js (pc_sf_*).
 // {% include "pc_production/pc_production/report/sales_filters_common.js" %}
 
@@ -13,11 +14,11 @@ frappe.query_reports["Sales Person Target Achievement"] = {
 			fieldname: "report_view",
 			label: __("Report View"),
 			fieldtype: "Select",
-			options: ["Sales Officer Wise", "Region Wise", "Overall"],
+			options: ["Sales Officer Wise", "Region Wise", "Overall", "City Wise"],
 			default: "Sales Officer Wise",
 			reqd: 1,
 		},
-		...pc_sf_common_multi(["sales_person", "territory"]),
+		...pc_sf_common_multi(["sales_person", "territory", "city", "area"]),
 	],
 
 	onload(report) {
@@ -34,6 +35,8 @@ frappe.query_reports["Sales Person Target Achievement"] = {
 			filters: [
 				["sales_person", "Sales Officer"],
 				["territory", "Region"],
+				["city", "City"],
+				["area", "Area"],
 				["report_view", "View"],
 			],
 		});
@@ -41,7 +44,11 @@ frappe.query_reports["Sales Person Target Achievement"] = {
 
 	formatter(value, row, column, data, default_formatter) {
 		// Block heading rows (S/O ..., REGION: ...) carry no figures: no "0.000" / "0%" under them.
-		if (data && data.row_type === "heading" && column.fieldname !== "month") return "";
+		if (data && data.row_type === "heading" && !["month", "sales_person"].includes(column.fieldname)) return "";
+		// City Wise: Area rows (sales only) indented under their city.
+		if (data && data.row_type === "area" && column.fieldname === "area") {
+			return `<span style="padding-left: 16px; color: var(--text-muted)">↳ ${default_formatter(value, row, column, data)}</span>`;
+		}
 		value = pc_sf_formatter(value, row, column, data, default_formatter);
 		if (!data) return value;
 		if (column.fieldname === "status" && data.status) {
@@ -53,7 +60,7 @@ frappe.query_reports["Sales Person Target Achievement"] = {
 				: "var(--orange-600)";
 			return `<span style="color: ${color}; font-weight: 600">${value}</span>`;
 		}
-		const tint = { target: "--blue-50", achieved: "--green-50", achievement_pct: "--green-50", excess: "--yellow-50" }[
+		const tint = { target: "--blue-50", achieved: "--green-50", achievement_pct: "--green-50", excess: "--yellow-50", remaining: "--yellow-50" }[
 			column.fieldname
 		];
 		if (tint && data.row_type !== "heading") {
@@ -200,7 +207,8 @@ function pc_spta_target_dialog(report) {
 			.then((r) => {
 				const field = dialog.fields_dict.targets;
 				field.df.data = (r.message || []).map((row) => ({
-					label: row.label,
+					// City-wise targets: the total comes from their cities (change them in the target).
+					label: row.city_wise ? `${row.label} (${__("city-wise: edit the target")})` : row.label,
 					year: row.year,
 					month: row.month,
 					target_qty: row.target_qty,

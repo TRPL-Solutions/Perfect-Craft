@@ -2,26 +2,33 @@
 	/* Print table, rendered by the shared print engine (public/js/pc_report_print.bundle.js), which adds
 	   the page header (title, period) and footer. Per block (Sales Officer / Region / Overall): a heading
 	   band, one row per month, TOTAL and Average Per Month Sales. Colours as the client's sheet: Target
-	   blue-grey, Achieved and % green, Excess / Shortfall yellow, negatives red. */
+	   blue-grey, Achieved and % green, Excess / Shortfall yellow, negatives red. City Wise: per officer
+	   one row per target city, its Area rows (sales only, indented), TOTAL and ALL SALES. */
 	var rows = data || [];
 	var cols = columns || [];
 	var info = {};
 	for (var k = 0; k < rows.length; k++) { if (rows[k].report_title) { info = rows[k]; break; } }
-	var widths = { month: 22, target: 13, achieved: 14, achievement_pct: 13, excess: 15, status: 23 };
-	var tint = { target: "pp-spta-target", achieved: "pp-spta-achieved", achievement_pct: "pp-spta-achieved", excess: "pp-spta-excess" };
+	var city_view = info.report_view === "City Wise";
+	var widths = city_view
+		? { sales_person: 11, region: 11, city: 12, area: 11, target: 8, achieved: 9, remaining: 9, achievement_pct: 9, status: 20 }
+		: { month: 22, target: 13, achieved: 14, achievement_pct: 13, excess: 15, status: 23 };
+	var tint = { target: "pp-spta-target", achieved: "pp-spta-achieved", achievement_pct: "pp-spta-achieved", excess: "pp-spta-excess", remaining: "pp-spta-excess" };
+	var filter_notes = info.filter_notes || [];
 	var cell = function (r, c) {
 		var v = r[c.fieldname];
 		if (pp.blank(v)) { return ""; }
 		if (c.fieldtype === "Percent") { return pp.pct(v, 2); }
-		if (c.fieldtype === "Float") { return v < 0 ? "(" + pp.num(-v, 0) + ")" : pp.num(v, 0); }
+		if (c.fieldtype === "Float") { var d = c.precision == null ? 0 : c.precision; return v < 0 ? "(" + pp.num(-v, d) + ")" : pp.num(v, d); }
+		if (r.row_type === "area" && c.fieldname === "area") { return "&nbsp;&nbsp;&nbsp;" + pp.esc(v); }
 		return pp.esc(v);
 	};
 	var cls = function (r, c) {
-		var out = [pp.is_num(c) ? "pp-num" : (c.fieldname === "status" ? "pp-c" : "pp-label"), tint[c.fieldname] || ""];
+		var out = [pp.is_num(c) ? "pp-num" : (c.fieldname === "status" ? "pp-c" : (city_view ? "" : "pp-label")), tint[c.fieldname] || ""];
 		var v = r[c.fieldname];
 		if ((c.fieldname === "excess" || c.fieldname === "achievement_pct") && typeof v === "number") {
 			if (c.fieldname === "excess" ? v < 0 : v < 100) { out.push("pp-bad"); }
 		}
+		if (r.row_type === "area") { out.push("pp-spta-area"); }
 		if (c.fieldname === "status" && r.status) {
 			var s = String(r.status);
 			out.push(s.indexOf("Achieved") === 0 ? "pp-spta-ok" : (s.indexOf("Not Achieved") === 0 ? "pp-bad" : "pp-spta-unset"));
@@ -37,6 +44,7 @@
 	.pp-table td.pp-spta-unset { color: #9a6700; font-style: italic; }
 	.pp-table td.pp-bad { color: #c00; }
 	.pp-table td.pp-status-small { font-size: 90%; }
+	.pp-table td.pp-spta-area { color: #444; font-style: italic; }
 </style>
 <table class="pp-table">
 	{{ pp.colgroup(cols, widths) }}
@@ -49,7 +57,7 @@
 	{% } %}
 	{% for (var i = 0; i < rows.length; i++) { var r = rows[i]; %}
 		{% if (r.row_type === "heading") { %}
-			<tr class="pp-band pp-band-0 pp-keep-next"><td colspan="{{ cols.length }}" class="pp-c">{{ pp.esc(r.month) }}</td></tr>
+			<tr class="pp-band pp-band-0 pp-keep-next"><td colspan="{{ cols.length }}" class="pp-c">{{ pp.esc(r.month || r.sales_person) }}</td></tr>
 		{% } else { %}
 			<tr class="{{ r.row_type === 'total' ? 'pp-total pp-keep-prev' : (r.row_type === 'average' ? 'pp-foot pp-keep-prev' : 'pp-line') }}">{% for (var j = 0; j < cols.length; j++) { %}<td class="{{ cls(r, cols[j]) }} {{ cols[j].fieldname === 'status' ? 'pp-status-small' : '' }}">{{ cell(r, cols[j]) }}</td>{% } %}</tr>
 		{% } %}
@@ -57,7 +65,12 @@
 	</tbody>
 </table>
 <div class="pp-notes">
+	{% if (city_view) { %}
+	Actual = net cartons of submitted Sales Invoices (returns negative), the share of the officer by Sales Team allocation, counted against the target of the officer for that month and Region: the row of a listed city, else the "All Cities" row of the Region (target not split by city), else a row without a target. Remaining = Target − Actual; Achievement % = Actual ÷ Target × 100. Area rows show the sales per Area (a city target is not split by area). TOTAL = target rows only (total Actual ÷ total Target); ALL SALES adds the sales without a target.
+	{% } else { %}
 	Achieved = net cartons of submitted Sales Invoices (returns negative), split over the invoice's Sales Team by allocation. Achievement % = Achieved ÷ Target × 100; Excess / (Shortfall) = Achieved − Target; months without a target show "Target Not Set". TOTAL % and Excess cover the months with a target only; Average Per Month = TOTAL ÷ months in the range.
+	{% } %}
+	{% for (var fn = 0; fn < filter_notes.length; fn++) { %}<br><b>Note:</b> {{ pp.esc(filter_notes[fn]) }}{% } %}
 	{% if (info.coverage_note) { %}<br><b>Note:</b> {{ pp.esc(info.coverage_note) }}{% } %}
 	{% if (info.quality_notes) { %}<br><b>Check:</b> {{ pp.esc(info.quality_notes) }}{% } %}
 </div>

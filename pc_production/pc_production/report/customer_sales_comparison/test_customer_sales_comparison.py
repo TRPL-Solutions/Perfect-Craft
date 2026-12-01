@@ -578,7 +578,7 @@ class TestSalesComparisonReports(FrappeTestCase):
 
 	def test_target_report_officer_wise(self):
 		self.make_standard_targets()
-		_columns, data = target_report.execute(self.filters(report_view="Sales Officer Wise"))
+		_columns, data = target_report.execute(self.filters(report_view="Sales Officer Wise"))[:2]
 		blocks = self.blocks(data)
 		ali = blocks[f"S/O {self.ali}".upper()]
 		nov, dec, jan, feb = ali["lines"]
@@ -615,7 +615,7 @@ class TestSalesComparisonReports(FrappeTestCase):
 
 	def test_target_report_region_and_overall(self):
 		self.make_standard_targets()
-		_columns, data = target_report.execute(self.filters(report_view="Region Wise"))
+		_columns, data = target_report.execute(self.filters(report_view="Region Wise"))[:2]
 		blocks = self.blocks(data)
 		south = blocks[f"REGION: {self.south}".upper()]["total"]
 		north = blocks[f"REGION: {self.north}".upper()]["total"]
@@ -626,18 +626,18 @@ class TestSalesComparisonReports(FrappeTestCase):
 		self.assertQty(sum(b["total"]["achieved"] for b in blocks.values()), 36.5)
 		self.assertQty(sum(b["total"]["target"] for b in blocks.values()), 39.2)  # no target counted twice
 
-		_columns, data = target_report.execute(self.filters(report_view="Region Wise", territory=[self.region]))
+		_columns, data = target_report.execute(self.filters(report_view="Region Wise", territory=[self.region]))[:2]
 		blocks = self.blocks(data)
 		self.assertEqual(len(blocks), 1)
 		self.assertQty(next(iter(blocks.values()))["total"]["target"], 39.2)
 
-		_columns, data = target_report.execute(self.filters(report_view="Overall"))
+		_columns, data = target_report.execute(self.filters(report_view="Overall"))[:2]
 		overall = next(iter(self.blocks(data).values()))["total"]
 		self.assertQty(overall["target"], 39.2)
 		self.assertQty(overall["achieved"], 36.5)
 
 	def test_target_report_no_targets(self):
-		_columns, data = target_report.execute(self.filters(report_view="Overall"))
+		_columns, data = target_report.execute(self.filters(report_view="Overall"))[:2]
 		total = next(iter(self.blocks(data).values()))["total"]
 		self.assertEqual(total["status"], "Target Not Set")
 		self.assertIsNone(total["achievement_pct"])

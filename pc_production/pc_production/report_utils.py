@@ -621,7 +621,7 @@ def selection_label(values, all_label, limit=3):
 # ============================================================
 
 OPTION_LIMIT, ALL_LIMIT = 50, 5000
-SALES_OPTION_DOCTYPES = ("Customer", "Territory", "City", "Sales Person", "Brand", "SKU", "Item Group")
+SALES_OPTION_DOCTYPES = ("Customer", "Territory", "City", "Area", "Sales Person", "Brand", "SKU", "Item Group")
 
 
 @frappe.whitelist()
@@ -629,7 +629,7 @@ def get_sales_filter_options(
 	doctype, txt="", all=0, territory=None, city=None, brand=None, item_group=None, **kwargs
 ):
 	"""Options of the sales reports' multi-select filters, narrowed by their parent filters:
-	Region -> City -> Customer, Brand / Sub-Category (Item Group) -> SKU.
+	Region -> City -> Customer / Area, Brand / Sub-Category (Item Group) -> SKU.
 
 	Open to every desk user like get_filter_options (the reports have no roles and most users
 	cannot read these masters); returns names and labels only. all=1: every option (Select All,
@@ -663,6 +663,9 @@ def get_sales_filter_options(
 	if doctype == "City":
 		return get_dependent_cities(txt, territories, limit)
 
+	if doctype == "Area":
+		return get_dependent_areas(txt, territories, cities, limit)
+
 	return get_dependent_customers(txt, territories, cities, limit)
 
 
@@ -692,6 +695,29 @@ def get_dependent_cities(txt, territories, limit):
 		)
 		cities = [city for city in cities if txt.lower() in city.lower()]
 	return cities[:limit]
+
+
+def get_dependent_areas(txt, territories, cities, limit):
+	"""Areas of the customers' primary addresses (as the reports place sales) in the selected
+	Regions / Cities; without them every Area."""
+	if territories is None and cities is None:
+		return frappe.get_all(
+			"Area", filters={"name": ["like", f"%{txt}%"]}, pluck="name", order_by="name asc", limit=limit
+		)
+	conditions = {"disabled": 0}
+	if territories is not None:
+		conditions["territory"] = ["in", territories or [""]]
+	rows = frappe.get_all(
+		"Customer", filters=conditions, fields=["name as customer", "territory", "customer_primary_address"]
+	)
+	if rows:
+		set_customer_geography(rows)
+	areas = {
+		row.area
+		for row in rows
+		if row.area != "N/A" and (cities is None or row.city.strip().lower() in cities)
+	}
+	return sorted((a for a in areas if txt.lower() in a.lower()), key=str.lower)[:limit]
 
 
 def get_dependent_customers(txt, territories, cities, limit):

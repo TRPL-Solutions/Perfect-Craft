@@ -10,7 +10,7 @@
 // Multi      MultiSelectList filters fed by report_utils.get_sales_filter_options with every
 //            matching option, so the dropdown's own search, "Select All" and "Clear All" work
 //            on all records. Empty = all records.
-// Depends    Region -> City -> Customer, Brand / Sub-Category -> SKU: a child lists only options
+// Depends    Region -> City -> Customer / Area, Brand / Sub-Category -> SKU: a child lists only options
 //            valid for its parents, and selections that a parent change makes invalid are removed
 //            (with a message) before the report runs again.
 // Defaults   Company and the Sales Report Settings defaults (Brand, Region, Sales Officer,
@@ -47,7 +47,7 @@ function pc_sf_years() {
 
 // {child filter: [parent filters]}
 function pc_sf_dependencies() {
-	return { city: ["territory"], customer: ["territory", "city"], sku: ["brand", "item_group"] };
+	return { city: ["territory"], customer: ["territory", "city"], area: ["territory", "city"], sku: ["brand", "item_group"] };
 }
 
 // The period's opening values: January to the current month of the current year.
@@ -126,10 +126,13 @@ function pc_sf_multi(fieldname, label, doctype) {
 }
 
 // Region, City, Customer, Sales Officer, Brand, Sub-Category, SKU (only those in `include`).
+// Area only when `include` names it (the reports that take every filter do not filter by Area).
 function pc_sf_common_multi(include) {
+	const area = pc_sf_multi("area", __("Area"), "Area");
 	const all = [
 		pc_sf_multi("territory", __("Region"), "Territory"),
 		pc_sf_multi("city", __("City"), "City"),
+		...(include && include.includes("area") ? [area] : []),
 		pc_sf_multi("customer", __("Customer"), "Customer"),
 		pc_sf_multi("sales_person", __("Sales Officer"), "Sales Person"),
 		pc_sf_multi("brand", __("Brand"), "Brand"),

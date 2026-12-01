@@ -13,6 +13,8 @@
   "year",
   "month",
   "target_qty",
+  "section_cities",
+  "cities",
   "section_remarks",
   "remarks"
  ],
@@ -67,14 +69,28 @@
    "reqd": 1
   },
   {
-   "description": "Expected sales of the month in cartons (net of returns, as the reports count them).",
+   "description": "Expected sales of the month in cartons (net of returns, as the reports count them). With City-wise Targets: their total (calculated).",
    "fieldname": "target_qty",
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Target Cartons",
    "non_negative": 1,
    "precision": "2",
-   "reqd": 1
+   "reqd": 1,
+   "read_only_depends_on": "eval:(doc.cities || []).length"
+  },
+  {
+   "collapsible": 0,
+   "description": "Optional: split the target over cities of the Region (one row per city). Target Cartons is then their total. Without rows the target covers the whole Region.",
+   "fieldname": "section_cities",
+   "fieldtype": "Section Break",
+   "label": "City-wise Targets"
+  },
+  {
+   "fieldname": "cities",
+   "fieldtype": "Table",
+   "label": "Cities",
+   "options": "Monthly Sales Target City"
   },
   {
    "fieldname": "section_remarks",
@@ -88,7 +104,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-30 10:00:00.000000",
+ "modified": "2026-12-01 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "PC Production",
  "name": "Monthly Sales Target",
