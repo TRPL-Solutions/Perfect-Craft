@@ -57,6 +57,15 @@ async function pc_fetch_work_order_warehouses(
         const user_picked = (fieldname) =>
             !!(frm.__pc_user && frm.__pc_user[fieldname]);
 
+        // Set only a real change. A blank warehouse is null in a saved
+        // document, and setting it to "" again marked the form dirty on
+        // every refresh (after Save the form stayed "Not Saved", no Submit).
+        const set_if_changed = async (fieldname, value) => {
+            if ((frm.doc[fieldname] || "") !== (value || "")) {
+                await frm.set_value(fieldname, value || "");
+            }
+        };
+
         const target_warehouse =
             stage_value("fg_warehouse") || defaults.target_warehouse || "";
 
@@ -77,7 +86,7 @@ async function pc_fetch_work_order_warehouses(
             !user_picked("fg_warehouse")
         ) {
 
-            await frm.set_value(
+            await set_if_changed(
                 "fg_warehouse",
                 target_warehouse
             );
@@ -96,7 +105,7 @@ async function pc_fetch_work_order_warehouses(
             !user_picked("scrap_warehouse")
         ) {
 
-            await frm.set_value(
+            await set_if_changed(
                 "scrap_warehouse",
                 scrap_warehouse
             );
