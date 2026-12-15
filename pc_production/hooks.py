@@ -382,7 +382,11 @@ doctype_js = {
         "public/js/production_stage_defaults.js",
     ],
     "Stock Reconciliation": "public/js/stock_reconciliation.js",
-    "BOM": "pc_production/doctype/bom/bom.js",
+    "BOM": [
+        "pc_production/doctype/bom/bom.js",
+        # Production Stage dropdown (enabled stages of the BOM's Company)
+        "public/js/production_stage_defaults.js",
+    ],
 
     "Delivery Note": [
         "pc_production/doctype/delivery_note/delivery_note.js",
@@ -465,20 +469,26 @@ doc_events = {
             "pc_production.delivery_trip.delete_purchase_invoice",
     },
 
-    # Production Stage defaults (pc_production/production_stage.py): fill only empty
-    # fields of new documents. Work Order: the stage before the Item Defaults (with a
-    # stage they only fill what is still empty); Stock Entry: before the overhead
-    # (which may use the Cost Center).
+    # Production Stage (pc_production/production_stage.py): BOM -> Work Order -> Stock
+    # Entry. BOM: stage mandatory (see "BOM" below). Work Order: stage from its BOM,
+    # then the stage's warehouses before the Item Defaults (with a stage they only fill
+    # what is still empty). Stock Entry: stage / Cost Center of the Work Order's stage,
+    # before the overhead (which syncs the item rows).
     "Work Order": {
         "before_validate": [
+            "pc_production.production_stage.inherit_bom_stage",
             "pc_production.production_stage.apply_stage_defaults",
             "pc_production.pc_production.doctype.work_order.work_order.set_work_order_warehouses",
+            # A selected stage: enabled and configured for the Company
+            "pc_production.production_stage.validate_work_order_stage",
         ],
     },
 
     "Stock Entry": {
         "before_validate": [
             "pc_production.production_stage.apply_stage_defaults",
+            # A selected Cost Center: a ledger of the entry's Company
+            "pc_production.production_stage.validate_stock_entry_cost_center",
             "pc_production.stock_entry.apply_monthly_production_overhead",
         ],
     },
@@ -494,8 +504,13 @@ doc_events = {
 
 
     "BOM": {
-        "before_validate":
-            "pc_production.pc_production.doctype.bom.bom.sync_raw_material_and_scrap"
+        "before_validate": [
+            "pc_production.pc_production.doctype.bom.bom.sync_raw_material_and_scrap",
+            # Production Stage mandatory (a submitted BOM made before the field may
+            # get it by Update after Submit)
+            "pc_production.production_stage.validate_bom_stage",
+        ],
+        "before_update_after_submit": "pc_production.production_stage.validate_bom_stage",
     },
 
 

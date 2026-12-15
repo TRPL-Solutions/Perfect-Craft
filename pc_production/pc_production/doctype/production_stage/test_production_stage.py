@@ -319,7 +319,7 @@ class TestProductionStageManufacturing(FrappeTestCase):
 		cls.fg = item("CUT", item_defaults=[{"company": cls.company, "default_warehouse": cls.item_default_wh}])
 		bom = frappe.get_doc(
 			{"doctype": "BOM", "item": cls.fg, "company": cls.company, "quantity": 1, "rm_cost_as_per": "Valuation Rate",
-			 "items": [{"item_code": cls.raw, "qty": 2, "rate": 10}]}
+			 "custom_production_stage": cls.stage, "items": [{"item_code": cls.raw, "qty": 2, "rate": 10}]}
 		).insert()
 		bom.submit()
 		cls.bom = bom.name
@@ -345,10 +345,9 @@ class TestProductionStageManufacturing(FrappeTestCase):
 		).insert()
 
 	def test_work_order_priority(self):
-		without_stage = self.work_order()
-		self.assertEqual(without_stage.fg_warehouse, self.item_default_wh)  # unchanged without a stage
-
-		with_stage = self.work_order(custom_production_stage=self.stage)
+		# No stage given: the BOM's Production Stage (production_stage.inherit_bom_stage)
+		with_stage = self.work_order()
+		self.assertEqual(with_stage.custom_production_stage, self.stage)
 		self.assertEqual(
 			(with_stage.source_warehouse, with_stage.wip_warehouse, with_stage.fg_warehouse, with_stage.scrap_warehouse),
 			(self.src, self.wip, self.tgt, self.scrap),
@@ -377,7 +376,8 @@ class TestProductionStageManufacturing(FrappeTestCase):
 		wo.submit()
 
 		transfer = self.stock_entry_from(wo.name, "Material Transfer for Manufacture", 5)
-		self.assertEqual((transfer.from_warehouse, transfer.to_warehouse), (self.src, self.wip))  # from the Work Order
+		# Warehouses from the Work Order (ERPNext sets the rows; the stage fills no warehouse here)
+		self.assertEqual({(r.s_warehouse, r.t_warehouse) for r in transfer.items}, {(self.src, self.wip)})
 		self.assertEqual(transfer.cost_center, self.material_cc)  # stage: material movement
 		self.assertEqual(self.balance(self.raw, self.src), 90)
 		self.assertEqual(self.balance(self.raw, self.wip), 10)

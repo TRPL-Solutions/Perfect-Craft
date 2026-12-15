@@ -8,7 +8,7 @@
    "columns": 2,
    "default": null,
    "depends_on": null,
-   "description": "Default Scrap Warehouse to be used automatically in Work Order.",
+   "description": null,
    "docstatus": 0,
    "dt": "Item Default",
    "fetch_from": null,

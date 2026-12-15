@@ -15,6 +15,24 @@
 // FETCH ITEM WAREHOUSE DEFAULTS
 // ============================================================
 
+// Warehouses this script filled, for the current document only (the
+// form object is reused for other Work Orders).
+function pc_work_order_auto_warehouses(frm) {
+
+    if (
+        !frm.__pc_wh_auto ||
+        frm.__pc_wh_auto.name !== frm.doc.name
+    ) {
+        frm.__pc_wh_auto = {
+            name: frm.doc.name,
+            values: {}
+        };
+    }
+
+    return frm.__pc_wh_auto.values;
+}
+
+
 async function pc_fetch_work_order_warehouses(
     frm,
     force = false
@@ -55,7 +73,7 @@ async function pc_fetch_work_order_warehouses(
             (window.pc_stage && pc_stage.suggested(frm, fieldname)) || "";
 
         const user_picked = (fieldname) =>
-            !!(frm.__pc_user && frm.__pc_user[fieldname]);
+            !!(window.pc_stage && pc_stage.user_picked(frm, fieldname));
 
         // Set only a real change. A blank warehouse is null in a saved
         // document, and setting it to "" again marked the form dirty on
@@ -70,8 +88,33 @@ async function pc_fetch_work_order_warehouses(
             stage_value("fg_warehouse") || defaults.target_warehouse || "";
 
 
+        // Scrap: stage, Item Default, else the Company's Default Scrap
+        // Warehouse (as ERPNext fills it on a new Work Order).
         const scrap_warehouse =
-            stage_value("scrap_warehouse") || defaults.scrap_warehouse || "";
+            stage_value("scrap_warehouse") ||
+            defaults.scrap_warehouse ||
+            defaults.company_scrap_warehouse ||
+            "";
+
+
+        // Without any default a warehouse is cleared only when this
+        // script filled it (e.g. the previous item's default); a value
+        // from ERPNext / Company defaults or the user stays. Clearing it
+        // unconditionally emptied the Company Default Scrap Warehouse
+        // ("Scrap Warehouse is required" for BOMs with scrap items).
+        const auto = pc_work_order_auto_warehouses(frm);
+
+        const fill = async (fieldname, value) => {
+            const current = frm.doc[fieldname] || "";
+
+            if (value) {
+                await set_if_changed(fieldname, value);
+                auto[fieldname] = value;
+            } else if (current && current === auto[fieldname]) {
+                await set_if_changed(fieldname, "");
+                delete auto[fieldname];
+            }
+        };
 
 
         // ====================================================
@@ -86,7 +129,7 @@ async function pc_fetch_work_order_warehouses(
             !user_picked("fg_warehouse")
         ) {
 
-            await set_if_changed(
+            await fill(
                 "fg_warehouse",
                 target_warehouse
             );
@@ -105,7 +148,7 @@ async function pc_fetch_work_order_warehouses(
             !user_picked("scrap_warehouse")
         ) {
 
-            await set_if_changed(
+            await fill(
                 "scrap_warehouse",
                 scrap_warehouse
             );

@@ -1503,11 +1503,14 @@ def validate_cost_centers(doc):
     """
 
     if not doc.cost_center:
+        # Manufacturing entries also say which Work Order /
+        # Production Stage lacks a configured Cost Center.
+        from pc_production.production_stage import (
+            get_missing_cost_center_message,
+        )
+
         frappe.throw(
-            _(
-                "Cost Center is mandatory "
-                "on Stock Entry."
-            )
+            get_missing_cost_center_message(doc)
         )
 
     sync_item_cost_centers(
