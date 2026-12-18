@@ -2,7 +2,8 @@
 // PERFECT CRAFT - DELIVERY NOTE (shown as "Gate Pass")
 //
 // Qty x Carton -> Carton Amount (custom_carton_amount)
-// Sum Carton Amount -> Delivery Charges (custom_delivery_charges)
+// Sum Carton Amount -> Transportation Delivery Charges (custom_delivery_charges)
+// (custom_carton is labelled "Transportation Charges")
 //
 // Server recalculates the same values on validate:
 // pc_production.pc_production.doctype.delivery_note.delivery_note
@@ -80,7 +81,7 @@ function pc_refresh_dn_delivery_charges(frm) {
 // ============================================================
 // CARTON CHARGE FROM TRANSPORTER RATE
 //
-// When Transporter or Area changes, the Per Carton Charges of the
+// When Transporter or Area changes, the Transportation Charges of the
 // matching Transporter Rate (pc_production Transporter Rate) fill
 // the Carton charge of every row. The value stays editable, and a
 // saved Gate Pass keeps its Carton charges: nothing is fetched
@@ -189,7 +190,7 @@ async function pc_lookup_transporter_rate(frm, { apply }) {
     if (rate === null) {
         frappe.show_alert({
             message: __(
-                "No Transporter Rate for Transporter {0} and Area {1}. Enter the Carton charge manually.",
+                "No Transporter Rate for Transporter {0} and Area {1}. Enter the Transportation Charges manually.",
                 [frappe.utils.escape_html(transporter), frappe.utils.escape_html(area)]
             ),
             indicator: "orange",
@@ -290,7 +291,7 @@ frappe.ui.form.on("Delivery Note Item", {
 
         if (row && flt(row.custom_carton) < 0) {
             frappe.model.set_value(cdt, cdn, "custom_carton", 0);
-            frappe.msgprint(__("Carton cannot be negative."));
+            frappe.msgprint(__("Transportation Charges cannot be negative."));
             return;
         }
 

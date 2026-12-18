@@ -10,12 +10,16 @@ from frappe.utils import flt
 #     Carton Amount (custom_carton_amount) = Qty x Carton
 #
 # Delivery Note:
-#     Delivery Charges (custom_delivery_charges) = sum of Carton Amount
+#     Transportation Delivery Charges (custom_delivery_charges)
+#         = sum of Carton Amount
+#
+# Labels: custom_carton is shown as "Transportation Charges" and
+# custom_delivery_charges as "Transportation Delivery Charges".
 #
 # These values do not touch the standard item rate/amount, taxes,
 # stock or GL entries of the Delivery Note itself.
 #
-# On submit, Delivery Charges are invoiced to the Transporter through
+# On submit, Transportation Delivery Charges are invoiced to the Transporter through
 # one Purchase Invoice per Gate Pass (see TRANSPORT PURCHASE INVOICE).
 # Delivery Trip keeps its own, separate transport invoice
 # (pc_production.delivery_trip) - approved as an independent service.
@@ -24,8 +28,9 @@ from frappe.utils import flt
 
 # Required once a Transporter is selected. Mirrors the
 # mandatory_depends_on Property Setters in custom/delivery_note.json,
-# which Frappe only enforces in the browser.
-TRANSPORT_FIELDS = ("driver", "driver_name", "vehicle_no", "lr_date")
+# which Frappe only enforces in the browser. Driver (and the Driver
+# Name fetched from it) is optional.
+TRANSPORT_FIELDS = ("vehicle_no", "lr_date")
 
 # Referenced by exact Item Code: two Items share the name
 # "Transport Charges" (codes "PC" and "Transport Charges").
@@ -33,7 +38,8 @@ TRANSPORT_ITEM_CODE = "Transport Charges"
 
 
 def validate_carton_required(doc, method=None):
-    """Carton is required on outgoing Gate Passes (not returns).
+    """Transportation Charges (custom_carton) are required on outgoing
+    Gate Passes (not returns).
 
     Mirrors mandatory_depends_on in custom/delivery_note_item.json.
     Runs in before_validate because ERPNext's validate rounds all item
@@ -46,13 +52,13 @@ def validate_carton_required(doc, method=None):
     for row in doc.get("items") or []:
         if row.get("custom_carton") in (None, ""):
             frappe.throw(
-                _("Row {0}: Carton is required.").format(row.idx),
+                _("Row {0}: Transportation Charges is required.").format(row.idx),
                 frappe.MandatoryError,
             )
 
 
 def calculate_delivery_charges(doc, method=None):
-    """Recalculate carton amounts and Delivery Charges on every save."""
+    """Recalculate carton amounts and Transportation Delivery Charges on every save."""
 
     total_delivery_charges = 0
 
@@ -62,7 +68,7 @@ def calculate_delivery_charges(doc, method=None):
 
         if carton < 0:
             frappe.throw(
-                _("Row {0}: Carton cannot be negative.").format(row.idx)
+                _("Row {0}: Transportation Charges cannot be negative.").format(row.idx)
             )
 
         row.custom_carton = carton
@@ -81,8 +87,8 @@ def calculate_delivery_charges(doc, method=None):
 
 
 def validate_transport_details(doc, method=None):
-    """Once a Transporter is selected, Driver, Driver Name, Vehicle No
-    and Transport Receipt Date are required."""
+    """Once a Transporter is selected, Vehicle No and Transport Receipt
+    Date are required. Driver is optional."""
 
     if not doc.get("transporter"):
         return
@@ -142,7 +148,7 @@ def validate_transport_invoice(doc, method=None):
 
     if not doc.get("transporter"):
         frappe.throw(
-            _("Transporter is required when Delivery Charges are greater than zero."),
+            _("Transporter is required when Transportation Delivery Charges are greater than zero."),
             frappe.MandatoryError,
         )
 
@@ -167,7 +173,7 @@ def validate_transport_invoice(doc, method=None):
         frappe.throw(
             _(
                 "Item {0} must exist as an enabled, non-stock purchase item "
-                "to invoice Delivery Charges."
+                "to invoice Transportation Delivery Charges."
             ).format(frappe.bold(TRANSPORT_ITEM_CODE))
         )
 
@@ -176,7 +182,7 @@ def validate_transport_invoice(doc, method=None):
 
 def create_transport_purchase_invoice(doc, method=None):
     """on_submit: create and submit one transport Purchase Invoice for
-    the Gate Pass Delivery Charges, in the same transaction."""
+    the Gate Pass Transportation Delivery Charges, in the same transaction."""
 
     if not _requires_transport_invoice(doc):
         return

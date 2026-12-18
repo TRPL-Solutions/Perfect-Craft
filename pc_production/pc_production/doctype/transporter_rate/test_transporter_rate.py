@@ -1,7 +1,7 @@
 # Copyright (c) 2026, TRPL Solutions and contributors
 # For license information, please see license.txt
 
-"""Transporter Rate (Transporter + Area -> Per Carton Charges) and its use on the Gate Pass
+"""Transporter Rate (Transporter + Area -> Transportation Charges) and its use on the Gate Pass
 (Delivery Note): configuration rules, the rate lookup, and that Gate Passes keep the Carton
 charge they were saved/submitted with, which the existing transport Purchase Invoice bills.
 
@@ -235,3 +235,48 @@ class TestTransporterRate(FrappeTestCase):
 		doc.reload()
 		self.assertEqual(flt(doc.items[0].custom_carton), 7.5)
 		self.assertEqual(flt(frappe.db.get_value("Purchase Invoice", invoice.name, "grand_total")), flt(invoice.grand_total))
+
+	# ------------------------------------------------------------------ labels and Driver
+
+	def test_gate_pass_labels(self):
+		dn = frappe.get_meta("Delivery Note")
+		dni = frappe.get_meta("Delivery Note Item")
+		self.assertEqual(dni.get_label("custom_carton"), "Transportation Charges")
+		self.assertEqual(dni.get_label("custom_carton_amount"), "Carton Amount")  # unchanged
+		self.assertEqual(dn.get_label("custom_delivery_charges"), "Transportation Delivery Charges")
+		self.assertEqual(dn.get_label("lr_no"), "Bulti Receipt No")
+		self.assertEqual(frappe.get_meta("Transporter Rate").get_label("per_carton_charges"), "Transportation Charges")
+
+	def test_driver_is_optional(self):
+		dn = frappe.get_meta("Delivery Note")
+		self.assertFalse(dn.get_field("driver").mandatory_depends_on)
+		self.assertFalse(dn.get_field("driver_name").mandatory_depends_on)
+		self.assertFalse(dn.get_field("driver").reqd)
+		# still required with a Transporter
+		self.assertEqual(dn.get_field("vehicle_no").mandatory_depends_on, "eval:doc.transporter")
+		self.assertEqual(dn.get_field("lr_date").mandatory_depends_on, "eval:doc.transporter")
+
+	def test_submit_and_cancel_without_driver(self):
+		self.rate(self.t1, self.a1, 10)
+		doc = self.gate_pass(carton=10, qty=6, driver=None)
+		self.assertFalse(doc.driver)
+		doc.submit()
+
+		invoice = frappe.get_doc("Purchase Invoice", {"custom_delivery_note": doc.name})
+		self.assertEqual(invoice.docstatus, 1)
+		self.assertEqual(flt(invoice.grand_total), 60)
+		self.assertEqual(doc.custom_transport_purchase_invoice, invoice.name)
+
+		doc.reload()
+		doc.cancel()
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", invoice.name, "docstatus"), 2)
+
+	def test_vehicle_still_required_with_transporter(self):
+		with self.assertRaises(frappe.MandatoryError):
+			self.gate_pass(carton=10, driver=None, vehicle_no=None)
+
+	def test_transportation_charges_messages(self):
+		with self.assertRaisesRegex(frappe.MandatoryError, "Transportation Charges is required"):
+			self.gate_pass(carton=None)
+		with self.assertRaisesRegex(frappe.ValidationError, "Transportation Charges cannot be negative"):
+			self.gate_pass(carton=-1)

@@ -1,10 +1,10 @@
 # Copyright (c) 2026, TRPL Solutions and contributors
 # For license information, please see license.txt
 
-"""Transporter Rate: the Per Carton Charges of one Transporter (Supplier) for one Area.
+"""Transporter Rate: the Transportation Charges (per carton) of one Transporter (Supplier) for one Area.
 
 The Gate Pass (Delivery Note) form looks the rate up when its Transporter or Area changes and
-fills the Carton charge (Delivery Note Item.custom_carton) of its rows; see delivery_note.js.
+fills the Transportation Charges (Delivery Note Item.custom_carton) of its rows; see delivery_note.js.
 The rate is only a default: Gate Passes keep whatever Carton charge they were saved with.
 """
 
@@ -17,7 +17,7 @@ from frappe.utils import flt
 class TransporterRate(Document):
 	def validate(self):
 		if flt(self.per_carton_charges) < 0:
-			frappe.throw(_("Per Carton Charges cannot be negative."))
+			frappe.throw(_("Transportation Charges cannot be negative."))
 		self.validate_duplicate()
 
 	def validate_duplicate(self):
@@ -45,7 +45,7 @@ def on_doctype_update():
 
 @frappe.whitelist()
 def get_transporter_rate(transporter: str, area: str):
-	"""Per Carton Charges configured for the Transporter and Area, or None if there is none."""
+	"""Transportation Charges configured for the Transporter and Area, or None if there is none."""
 	if not (
 		frappe.has_permission("Transporter Rate", "read")
 		or frappe.has_permission("Delivery Note", "write")
