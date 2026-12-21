@@ -141,6 +141,33 @@ frappe.query_reports["Sales Report"] = {
 		// Restore titles when filters come pre-filled (route options / saved filters).
 		pc_sales_report_set_title("control_account", "control_account_title", "Account", "account_name", false);
 		pc_sales_report_set_title("customer", "customer_title", "Customer", "customer_name", false);
+
+		// Print / PDF through the shared print engine (public/js/pc_report_print.bundle.js).
+		// Summary has 8 columns and fits Portrait; Detail has 10 with item descriptions: Landscape.
+		const is_detail = (ctx) => ctx.filters.report_type === "Detail";
+		pc_report_print.setup(report, {
+			title: (ctx) =>
+				is_detail(ctx) ? __("Sale Invoice Report (Detail)") : __("Sales Report"),
+			orientation: (ctx) => (is_detail(ctx) ? "Landscape" : "Portrait"),
+			font_size: 8,
+			subtitle: (ctx) =>
+				[
+					__("Basis: {0}", [ctx.filters.sales_basis || __("Net Sales")]),
+					["No", 0, "0"].includes(ctx.filters.include_returns)
+						? __("Returns excluded")
+						: __("Returns included"),
+				].join("  ·  "),
+			filters: [
+				["control_account", "Control A/c."],
+				["control_account_title", "Control A/c. Title"],
+				["territory", "Region"],
+				["city", "City"],
+				["area", "Area"],
+				["sales_person", "Sales Man"],
+				["customer", "A/c. Code"],
+				["customer_title", "Account Title"],
+			],
+		});
 	},
 };
 

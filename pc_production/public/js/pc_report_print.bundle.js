@@ -8,14 +8,30 @@
 // report_print.py).
 //
 // Each report only supplies its config and its .html template. The template renders the table
-// (colgroup, thead, tbody rows, optional notes after it) with the shared classes below; the engine
-// adds the page header, page footer and theme, fits the font to the page width and splits the
-// rows into pages. Template context: data, columns, filters, report, cfg (the config), pp (helpers).
+// (colgroup, thead, tbody rows, optional blocks before / notes after it) with the shared classes
+// below; the engine adds the page header, page footer and theme, sizes the columns to their
+// content, picks the font and splits the rows into pages.
+// Template context: data, columns, filters, report, cfg (the config), pp (helpers).
+//
+// Fitting (never hides or clips data):
+//   1. Column widths: every column gets at least the room its widest number / longest word needs;
+//      what is left is shared in the proportions of the template's colgroup.
+//   2. The font goes down from font_size in 0.25pt steps until every column fits, but never
+//      below min_font (readable floor).
+//   3. A table still too wide at min_font is split into column parts printed one after the
+//      other: the key columns (e.g. Month, A/C Title) repeat in every part, grouped columns
+//      (pp.thead group_label) stay together, and a caption row in the table header says which
+//      part it is ("Columns part 1 of 3: ...") on every page.
 //
 // config:
 //   title         string or fn(ctx) -> report title on the page
-//   orientation   "Portrait" (default) | "Landscape"
-//   font_size     table font size in pt (default 8); shrunk until every cell fits the width
+//   orientation   "Portrait" (default) | "Landscape" | "Auto" (Portrait when the table fits it
+//                 at font_size, else Landscape) | fn(ctx) returning one of these. The preview
+//                 always offers both; the choice is the report's default.
+//   font_size     table font size in pt (default 8): the largest size used
+//   min_font      readable floor in pt (default 6.5); wider tables are split into column parts
+//   key_columns   number of leading columns repeated in every column part (default: the leading
+//                 text columns, at most 40% of the width)
 //   subtitle      string or fn(ctx), shown after the period (e.g. "Cartons")
 //   period        fn(filters, data) -> {from_date, to_date, label}; default: from_date / to_date
 //   filters       [[fieldname, label], ...] listed in the header when set
@@ -34,9 +50,12 @@ frappe.provide("pc_report_print");
 
 (() => {
 	const MM = 96 / 25.4; // CSS px per mm
+	const PT = 96 / 72; // CSS px per pt
 	const SHEET = { Portrait: [210, 297], Landscape: [297, 210] }; // mm
 	const MARGIN = { top: 8, side: 9, gap: 3, bottom: 6, footer: 5 }; // mm, kept in sync with report_print.py
-	const MIN_FONT = 5; // pt
+	const MIN_FONT = 6.5; // pt, default readable floor
+	const PART_FONT_DROP = 1; // pt: column parts print at font_size - 1 (never below min_font)
+	const KEY_SHARE = 0.4; // key columns of a column part take at most this share of the width
 	const FIT_SLACK = 1.04; // text measured 4% wider than in Chrome (wkhtmltopdf rounds glyph advances)
 	const FONT_FAMILY = "PC Print Sans";
 	const FONT_URL = "/assets/pc_production/fonts/";
@@ -58,6 +77,7 @@ frappe.provide("pc_report_print");
 		.pp-header .pp-h-side { width: 21%; font-size: 7.5pt; line-height: 1.4; }
 		.pp-header .pp-h-right { text-align: right; }
 		.pp-header .pp-h-muted { color: #555; }
+		.pp-header .pp-logo { max-height: 15mm; max-width: 100%; display: block; }
 		.pp-company { font-size: 14pt; font-weight: bold; text-decoration: underline; text-align: center; line-height: 1.2; }
 		.pp-location { font-size: 9pt; font-weight: bold; text-align: center; margin-top: 1px; }
 		.pp-title { font-size: 12pt; font-weight: bold; text-decoration: underline; text-align: center; margin-top: 3px; }
@@ -67,8 +87,9 @@ frappe.provide("pc_report_print");
 		   wkhtmltopdf clips it at the top of every page. */
 		.pp-doc table.pp-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 		.pp-table thead { display: table-header-group; }
-		.pp-table tr { page-break-inside: avoid; }
-		.pp-table th, .pp-table td { padding: 2px 4px; vertical-align: top; text-align: left; word-wrap: break-word; }
+		.pp-table tr { page-break-inside: avoid; break-inside: avoid; }
+		/* Long names wrap between words, and inside a word only when the word alone is wider than its column. */
+		.pp-table th, .pp-table td { padding: 2px 4px; vertical-align: top; text-align: left; word-wrap: break-word; overflow-wrap: break-word; }
 		.pp-table thead th { background: #e3e3e3; font-weight: bold; vertical-align: bottom;
 			border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; border-right: 1px solid #8c8c8c; }
 		.pp-table thead th:first-child { border-left: 1.5px solid #000; }
@@ -78,6 +99,10 @@ frappe.provide("pc_report_print");
 		.pp-table thead tr + tr th { border-top: none; }
 		.pp-table thead tr + tr th:first-child { border-left: none; }
 		.pp-table thead tr + tr th.pp-last-group { border-right: 1px solid #8c8c8c; }
+		.pp-table thead tr.pp-part-row th { background: #fff; border: none; font-weight: normal; font-style: italic;
+			text-align: left; padding: 0 0 2px 0; color: #333; }
+		.pp-table thead tr.pp-part-row + tr th { border-top: 1.5px solid #000; }
+		.pp-table thead tr.pp-part-row + tr th:first-child { border-left: 1.5px solid #000; }
 		.pp-table thead th.pp-num, .pp-table thead tr.pp-head-top th.pp-num { text-align: right; }
 		.pp-table thead th.pp-c, .pp-table thead tr.pp-head-top th.pp-c { text-align: center; }
 		.pp-table td.pp-num { text-align: right; white-space: nowrap; }
@@ -94,7 +119,7 @@ frappe.provide("pc_report_print");
 		.pp-table tr.pp-band-3 td { background: #f2d9e6; }
 		.pp-table tr.pp-subtotal td { font-weight: bold; padding-top: 3px; padding-bottom: 5px; }
 		.pp-table tr.pp-subtotal td.pp-num { border-top: 1px solid #000; }
-		.pp-table tr.pp-total td { font-weight: bold; border-top: 1px solid #000; }
+		.pp-table tr.pp-total td { font-weight: bold; border-top: 1px solid #000; background: #f2f2f2; }
 		.pp-table tr.pp-grand td { font-weight: bold; padding-top: 5px; }
 		.pp-table tr.pp-grand td.pp-num { border-top: 1.5px solid #000; border-bottom: 4px double #000; }
 		.pp-table tr.pp-foot td { font-weight: bold; }
@@ -123,13 +148,56 @@ frappe.provide("pc_report_print");
 		body.pp-preview-open { overflow: hidden; }
 	`;
 
+	// Report name -> config of the reports set up for the engine.
+	const configs = {};
+
 	pc_report_print.setup = function (report, config) {
-		const open = () => pc_report_print.open(report, config);
-		report.page.set_primary_action(__("Print Report"), open, "printer");
-		// Menu > Print / PDF would render the template without the engine.
-		report.print_report = open;
-		report.pdf_report = open;
+		configs[report.report_name] = config;
+		report.page.set_primary_action(
+			__("Print Report"),
+			() => pc_report_print.open(report, config),
+			"printer"
+		);
+		report.__pc_print_button = true;
+		route_print_entry_points(report);
 	};
+
+	// Every other print entry point of the report page opens the same preview: Menu > Print and the
+	// printer icon (open_print_view), the older print_report / pdf_report, and Frappe's report-print
+	// page opened by its URL (get_print_html: back to the report, with the preview). Frappe's own
+	// print page would render the template without the engine (and fail on `pp`).
+	// frappe.query_report is one object shared by every report the user opens, so the methods are
+	// patched once and keep Frappe's behaviour for any report that is not set up here.
+	function route_print_entry_points(report) {
+		if (report.__pc_print_routed) return;
+		report.__pc_print_routed = true;
+		const engine = (self) => configs[self.report_name];
+		const open = (self) => pc_report_print.open(self, configs[self.report_name]);
+		for (const method of ["open_print_view", "print_report", "pdf_report"]) {
+			const original = report[method];
+			report[method] = function (...args) {
+				if (engine(this)) return open(this);
+				return original && original.apply(this, args);
+			};
+		}
+		// Frappe keeps the page's primary button when another report loads: take "Print Report"
+		// away first (the next report sets it again in its onload if it uses the engine).
+		const original_load_report = report.load_report;
+		report.load_report = function (...args) {
+			if (this.__pc_print_button) {
+				this.page.clear_primary_action();
+				this.__pc_print_button = false;
+			}
+			return original_load_report.apply(this, args);
+		};
+		const original_print_html = report.get_print_html;
+		report.get_print_html = async function (...args) {
+			if (!engine(this)) return original_print_html.apply(this, args);
+			frappe.set_route("query-report", this.report_name);
+			open(this);
+			return null;
+		};
+	}
 
 	pc_report_print.open = async function (report, config) {
 		const template = report.report_settings && report.report_settings.html_format;
@@ -261,7 +329,8 @@ frappe.provide("pc_report_print");
 				has_groups ? "pp-head-top" : ""
 			}">${top}</tr>${second}</thead>`;
 		},
-		// <colgroup>: fixed % per fieldname (widths), the other columns share what is left; scaled to 100%.
+		// <colgroup>: fixed % per fieldname (widths), the other columns share what is left; scaled to
+		// 100%. These are the preferred proportions: the engine widens a column its content needs.
 		colgroup(cols, widths, other) {
 			widths = widths || {};
 			const fixed = cols.reduce((sum, c) => sum + (widths[c.fieldname] || 0), 0);
@@ -279,7 +348,9 @@ frappe.provide("pc_report_print");
 	class Preview {
 		constructor(ctx) {
 			this.ctx = ctx;
-			this.orientation = ctx.config.orientation === "Landscape" ? "Landscape" : "Portrait";
+			const wanted = value_of(ctx.config.orientation, ctx);
+			this.auto = wanted === "Auto";
+			this.orientation = wanted === "Landscape" ? "Landscape" : "Portrait";
 		}
 
 		show() {
@@ -307,6 +378,7 @@ frappe.provide("pc_report_print");
 
 			this.$overlay.on("click", "[data-orientation]", (e) => {
 				this.orientation = $(e.currentTarget).attr("data-orientation");
+				this.auto = false;
 				this.render();
 			});
 			this.$overlay.on("click", "[data-action=print]", () => this.print());
@@ -327,43 +399,73 @@ frappe.provide("pc_report_print");
 		}
 
 		render() {
+			let layout = this.layout(this.orientation);
+			if (this.auto && this.orientation === "Portrait" && !layout.comfortable) {
+				// "Auto": Landscape when the table does not fit Portrait at its normal font.
+				this.orientation = "Landscape";
+				layout = this.layout("Landscape");
+			}
+			this.auto = false;
+			Object.assign(this, layout);
+
 			this.$overlay.find("[data-orientation]").each((i, el) => {
 				$(el).toggleClass("active", $(el).attr("data-orientation") === this.orientation);
 			});
-			const [w, h] = SHEET[this.orientation];
-			this.content_w = w - 2 * MARGIN.side;
-
-			const measure = $(`<div class="pp-doc pp-measure"></div>`)
-				.css("width", `${this.content_w}mm`)
-				.appendTo(document.body)[0];
-			try {
-				measure.innerHTML = this.header_html();
-				this.header_h =
-					Math.ceil((measure.firstElementChild.offsetHeight / MM) * 10) / 10 + 0.5;
-
-				measure.innerHTML = this.body_html();
-				this.font_size = fit_font(measure, this.ctx.config.font_size || 8);
-				this.body = measure.innerHTML;
-
-				const body_h =
-					(h - MARGIN.top - this.header_h - MARGIN.gap - this.footer_space()) * MM;
-				this.pages = paginate(measure, body_h);
-			} finally {
-				measure.remove();
-			}
-
 			const $pages = this.$overlay.find(".pp-pages").empty();
 			this.pages.forEach((page, i) =>
 				$pages.append(this.sheet_html(page, i + 1, this.pages.length))
 			);
+			const parts =
+				this.part_count > 1 ? ` · ${__("{0} column parts", [this.part_count])}` : "";
 			this.$overlay
 				.find(".pp-tb-info")
 				.text(
 					`${__("A4 {0}", [__(this.orientation)])} · ${__("{0} page(s)", [
 						this.pages.length,
-					])} · ${__("font {0}pt", [this.font_size])}`
+					])} · ${__("font {0}pt", [this.font_size])}${parts}`
 				);
 			this.zoom();
+		}
+
+		// Header height, column widths, font, column parts and pages for one orientation.
+		layout(orientation) {
+			const config = this.ctx.config;
+			const [w, h] = SHEET[orientation];
+			const content_w = w - 2 * MARGIN.side;
+			const base = config.font_size || 8;
+			const floor = Math.min(config.min_font || MIN_FONT, base);
+			const measure = $(`<div class="pp-doc pp-measure"></div>`)
+				.css("width", `${content_w}mm`)
+				.appendTo(document.body)[0];
+			try {
+				measure.innerHTML = this.header_html();
+				const header_h =
+					Math.ceil((measure.firstElementChild.offsetHeight / MM) * 10) / 10 + 0.5;
+				const body_h = (h - MARGIN.top - header_h - MARGIN.gap - this.footer_space()) * MM;
+
+				measure.innerHTML = this.body_html();
+				const fit = fit_table(measure, { base, floor, key_columns: config.key_columns });
+				const pages = [];
+				const bodies = [];
+				fit.parts.forEach((part, i) => {
+					measure.innerHTML = part;
+					pages.push(...paginate(measure, body_h));
+					bodies.push(
+						i ? `<div style="page-break-before: always;">${part}</div>` : part
+					);
+				});
+				return {
+					orientation,
+					header_h,
+					font_size: fit.font,
+					part_count: fit.parts.length,
+					comfortable: fit.parts.length === 1 && fit.font >= base,
+					pages,
+					body: bodies.join(""),
+				};
+			} finally {
+				measure.remove();
+			}
 		}
 
 		zoom() {
@@ -402,11 +504,12 @@ frappe.provide("pc_report_print");
 			const subtitle = value_of(ctx.config.subtitle, ctx);
 			const period = [ctx.period.label, subtitle].filter(Boolean).join("  ·  ");
 			const applied = this.applied_filters();
+			const logo = info.company_logo
+				? `<img class="pp-logo" src="${pp.esc(info.company_logo)}" alt="">`
+				: "";
 			return `
 				<table class="pp-header"><tr>
-					<td class="pp-h-side">${ctx.printed_at.format("DD-MMM-YYYY")}<br>${ctx.printed_at.format(
-				"h:mm:ss A"
-			)}</td>
+					<td class="pp-h-side">${logo}</td>
 					<td>
 						<div class="pp-company">${pp.esc(company)}</div>
 						${location ? `<div class="pp-location">${pp.esc(location)}</div>` : ""}
@@ -414,7 +517,11 @@ frappe.provide("pc_report_print");
 						<div class="pp-period">${pp.esc(period).replace(/ {2,}/g, (s) => "&nbsp;".repeat(s.length))}</div>
 						${applied.length ? `<div class="pp-filters">${pp.esc(applied.join("   |   "))}</div>` : ""}
 					</td>
-					<td class="pp-h-side pp-h-right"><span class="pp-h-muted">${__("Printed by")}</span><br>${pp.esc(
+					<td class="pp-h-side pp-h-right"><span class="pp-h-muted">${__(
+						"Printed on"
+					)}</span><br>${ctx.printed_at.format(
+				"DD-MMM-YYYY h:mm A"
+			)}<br><span class="pp-h-muted">${__("Printed by")}</span><br>${pp.esc(
 				ctx.printed_by
 			)}</td>
 				</tr></table>`;
@@ -445,12 +552,12 @@ frappe.provide("pc_report_print");
 				</tr></table>`;
 		}
 
-		sheet_html(page_html, page, pages) {
+		sheet_html(page_html, page, pages, height) {
 			const [w, h] = SHEET[this.orientation];
 			return `
-				<div class="pp-doc pp-sheet" style="width: ${w}mm; height: ${h}mm; padding: ${MARGIN.top}mm ${
-				MARGIN.side
-			}mm 0 ${MARGIN.side}mm;">
+				<div class="pp-doc pp-sheet" style="width: ${w}mm; height: ${height || h}mm; padding: ${
+				MARGIN.top
+			}mm ${MARGIN.side}mm 0 ${MARGIN.side}mm;">
 					<div style="height: ${this.header_h}mm; overflow: hidden;">${this.header_html()}</div>
 					<div style="height: ${MARGIN.gap}mm;"></div>
 					<div>${page_html}</div>
@@ -462,8 +569,11 @@ frappe.provide("pc_report_print");
 		// Browser print: the preview's sheets, one per A4 page.
 		print() {
 			const [w, h] = SHEET[this.orientation];
+			// A hair under A4: a sheet of exactly 297mm can round to a little more than the page and
+			// push an empty page after every sheet. The footer sits at the same place.
+			const sheet_h = h - 0.4;
 			const sheets = this.pages
-				.map((page, i) => this.sheet_html(page, i + 1, this.pages.length))
+				.map((page, i) => this.sheet_html(page, i + 1, this.pages.length, sheet_h))
 				.join("");
 			const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${pp.esc(
 				this.filename("")
@@ -471,10 +581,11 @@ frappe.provide("pc_report_print");
 				<style>${font_faces(location.origin + FONT_URL)}${THEME}
 					@page { size: A4 ${this.orientation.toLowerCase()}; margin: 0; }
 					html, body { margin: 0; padding: 0; background: #fff; }
-					.pp-sheet { position: relative; overflow: hidden; page-break-after: always; break-after: page; }
+					.pp-sheet { position: relative; overflow: hidden; page-break-after: always; break-after: page;
+						page-break-inside: avoid; break-inside: avoid; }
 					.pp-sheet:last-child { page-break-after: auto; break-after: auto; }
 					.pp-sheet .pp-sheet-footer { position: absolute; left: ${MARGIN.side}mm; right: ${MARGIN.side}mm; }
-					.pp-sheet { width: ${w}mm; height: ${h}mm; }
+					.pp-sheet { width: ${w}mm; height: ${sheet_h}mm; }
 				</style></head><body>${sheets}</body></html>`;
 
 			$("#pp-print-frame").remove();
@@ -560,23 +671,337 @@ frappe.provide("pc_report_print");
 		}
 	}
 
-	// Largest font (0.25pt steps) at which no number, and no column header word, is wider than its
-	// column, here and in the PDF (see pdf_width). Leaves the measure element rendered at that size.
-	function fit_font(root, start) {
+	// ------------------------------------------------------------------ fitting
+
+	// Sizes the columns of the template's table to their content and picks the font (see the top
+	// of this file). Returns {font, parts: [html of the content for each column part]}; with one
+	// part the content is the template's, with its colgroup rewritten.
+	function fit_table(root, opts) {
 		const table = root.querySelector("table.pp-table");
-		if (!table) return start;
-		let size = start;
-		for (;;) {
-			table.style.fontSize = `${size}pt`;
-			if (size <= MIN_FONT || fits(table)) return size;
-			size = Math.max(MIN_FONT, size - 0.25);
+		if (!table) return { font: opts.base, parts: [root.innerHTML] };
+		const model = column_model(table);
+		const room = table.parentElement.clientWidth;
+		const all = model.columns.map((c, i) => i);
+
+		// 1. All columns, at the largest font from base down to the floor.
+		for (let f = opts.base; f >= opts.floor - 1e-6; f -= 0.25) {
+			const widths = solve_widths(model, all, f, room);
+			if (!widths) continue;
+			set_widths(table, widths);
+			table.style.fontSize = `${f}pt`;
+			if (fits(table)) return { font: f, parts: [root.innerHTML] };
 		}
+
+		// 2. Too wide at the floor: column parts, each with the key columns.
+		const font = Math.max(opts.floor, opts.base - PART_FONT_DROP);
+		const keys = key_columns(model, opts.key_columns, font, room);
+		const units = model.units.filter((u) => !u.some((c) => keys.includes(c)));
+		const parts = [];
+		let current = [];
+		const room_for = (cols) => solve_widths(model, [...keys, ...cols], font, room);
+		for (const unit of units) {
+			if (room_for([...current, ...unit])) {
+				current.push(...unit);
+				continue;
+			}
+			if (current.length) parts.push(current);
+			current = [];
+			// A group wider than a page on its own is split column by column.
+			for (const c of room_for(unit) ? [unit] : unit.map((c) => [c])) {
+				if (current.length && !room_for([...current, ...c])) {
+					parts.push(current);
+					current = [];
+				}
+				current.push(...c);
+			}
+		}
+		if (current.length) parts.push(current);
+
+		// Every part at the same font: the largest that all of them fit.
+		const before = Array.from(root.children).filter(
+			(el) => el.compareDocumentPosition(table) & 4
+		);
+		const after = Array.from(root.children).filter(
+			(el) => el.compareDocumentPosition(table) & 2
+		);
+		const sliced = parts.map((cols, i) =>
+			slice_table(
+				table,
+				model,
+				keys,
+				[...keys, ...cols].sort((a, b) => a - b),
+				i,
+				parts.length
+			)
+		);
+		// Never below the readable floor: each part was packed to fit at `font`, so the floor is
+		// only a backstop for header words measured wider in the real layout.
+		const apply = (f) => {
+			let ok = true;
+			for (const s of sliced) {
+				root.replaceChildren(s.table);
+				const widths = solve_widths(model, s.cols, f, room) || even_widths(s.cols.length);
+				set_widths(s.table, widths);
+				s.table.style.fontSize = `${f}pt`;
+				if (!fits(s.table)) ok = false;
+			}
+			return ok;
+		};
+		let f = font;
+		while (!apply(f) && f - 0.25 >= opts.floor - 1e-6) f -= 0.25;
+		const html = (els) => els.map((el) => el.outerHTML).join("");
+		return {
+			font: f,
+			parts: sliced.map(
+				(s, i) =>
+					(i === 0 ? html(before) : "") +
+					s.table.outerHTML +
+					(i === sliced.length - 1 ? html(after) : "")
+			),
+		};
 	}
 
+	// Per logical column: preferred weight (template colgroup), the strings that must fit on one
+	// line (numbers whole, headers and text word by word) and whether it holds figures. Units are
+	// the groups of columns under one group header (kept together in column parts).
+	function column_model(table) {
+		const grid = table_grid(table);
+		const count = grid.count;
+		const cols = Array.from(table.querySelectorAll(":scope > colgroup > col"));
+		const weights = Array.from({ length: count }, (_, i) =>
+			cols[i] ? parseFloat(cols[i].style.width) || 0 : 0
+		);
+		const fallback = weights.some((w) => w > 0)
+			? Math.min(...weights.filter((w) => w > 0))
+			: 1;
+		const columns = weights.map((w) => ({
+			weight: w > 0 ? w : fallback,
+			strings: new Map(), // text -> rough width, the widest few kept
+			nums: 0,
+			texts: 0,
+			label: "",
+		}));
+		const keep = (col, text, bold) => {
+			if (!text) return;
+			const width = text.length * (bold ? 1.1 : 1);
+			const map = col.strings;
+			if (map.has(text)) return;
+			map.set(text, width);
+			if (map.size > 12) {
+				let min_key = null;
+				let min_w = Infinity;
+				for (const [k, v] of map) {
+					if (v < min_w) {
+						min_w = v;
+						min_key = k;
+					}
+				}
+				map.delete(min_key);
+			}
+		};
+		for (const cell of grid.cells) {
+			if (cell.span !== 1) continue;
+			const col = columns[cell.start];
+			const el = cell.el;
+			const text = el.textContent.replace(/\s+/g, " ").trim();
+			if (!text) continue;
+			const is_head = el.tagName === "TH";
+			if (is_head) col.label = text;
+			const nowrap = !is_head && el.classList.contains("pp-num");
+			if (!is_head) {
+				if (nowrap) col.nums += 1;
+				else col.texts += 1;
+			}
+			if (nowrap) keep(col, text, true);
+			else for (const word of text.split(" ")) keep(col, word, true);
+		}
+		// Units: the column ranges of the top header row's cells.
+		const units = [];
+		const top = grid.cells.filter((c) => c.row === grid.head_first);
+		let next = 0;
+		for (const c of top.sort((a, b) => a.start - b.start)) {
+			for (; next < c.start; next++) units.push([next]);
+			units.push(Array.from({ length: c.span }, (_, k) => c.start + k));
+			next = c.start + c.span;
+		}
+		for (; next < count; next++) units.push([next]);
+		return { columns, units, grid, padding: cell_padding(table) };
+	}
+
+	// Width a column needs at font f (pt): its widest unbreakable string, as Chrome and as
+	// wkhtmltopdf lay it out, plus the cell padding.
+	function needed(model, c, f) {
+		let widest = 0;
+		for (const text of model.columns[c].strings.keys()) {
+			widest = Math.max(widest, text_width(text, f));
+		}
+		return widest + model.padding + 1;
+	}
+
+	// Pixel widths for the given columns at font f, filling `room`; null when they cannot fit.
+	// Each column gets what it needs; the rest goes by the template's weights.
+	function solve_widths(model, cols, f, room) {
+		const need = cols.map((c) => needed(model, c, f));
+		if (need.reduce((a, b) => a + b, 0) > room) return null;
+		const weight = cols.map((c) => model.columns[c].weight);
+		const widths = new Array(cols.length);
+		const fixed = new Set();
+		for (;;) {
+			const free = cols.map((c, i) => i).filter((i) => !fixed.has(i));
+			const used = [...fixed].reduce((a, i) => a + need[i], 0);
+			const total_w = free.reduce((a, i) => a + weight[i], 0) || 1;
+			let changed = false;
+			for (const i of free) {
+				const share = ((room - used) * weight[i]) / total_w;
+				if (share < need[i]) {
+					fixed.add(i);
+					changed = true;
+				}
+			}
+			if (!changed) {
+				for (const i of free) widths[i] = ((room - used) * weight[i]) / total_w;
+				for (const i of fixed) widths[i] = need[i];
+				break;
+			}
+		}
+		const sum = widths.reduce((a, b) => a + b, 0) || 1;
+		return widths.map((w) => (w * 100) / sum);
+	}
+
+	function even_widths(n) {
+		return Array.from({ length: n }, () => 100 / (n || 1));
+	}
+
+	function set_widths(table, percents) {
+		let colgroup = table.querySelector(":scope > colgroup");
+		if (!colgroup) {
+			colgroup = document.createElement("colgroup");
+			table.insertBefore(colgroup, table.firstChild);
+		}
+		colgroup.innerHTML = percents
+			.map((w) => `<col style="width: ${w.toFixed(3)}%;">`)
+			.join("");
+	}
+
+	// Key columns repeated in every column part: config.key_columns, else the leading text columns
+	// (no figures), as long as they take at most KEY_SHARE of the width.
+	function key_columns(model, wanted, f, room) {
+		const leading = [];
+		if (wanted != null) {
+			for (let i = 0; i < Math.min(wanted, model.columns.length); i++) leading.push(i);
+		} else {
+			for (let i = 0; i < model.columns.length; i++) {
+				const col = model.columns[i];
+				if (col.nums > col.texts) break;
+				leading.push(i);
+			}
+		}
+		const keys = [];
+		let used = 0;
+		for (const c of leading) {
+			const w = needed(model, c, f);
+			if (keys.length && used + w > room * KEY_SHARE) break;
+			keys.push(c);
+			used += w;
+		}
+		// Never split a header group.
+		const unit_of = (c) => model.units.find((u) => u.includes(c)) || [c];
+		return [...new Set(keys.flatMap(unit_of))].sort((a, b) => a - b);
+	}
+
+	// Copy of the table with only the given logical columns: cells outside them are dropped, cells
+	// spanning them keep the right colspan. A caption row on top of the header names the part and
+	// its first / last column; the header repeats on every page, so does the caption.
+	function slice_table(table, model, keys, cols, index, total) {
+		const keep = new Set(cols);
+		const copy = table.cloneNode(true);
+		for (const cell of table_grid(copy).cells) {
+			let kept = 0;
+			for (let c = cell.start; c < cell.start + cell.span; c++) if (keep.has(c)) kept += 1;
+			if (!kept) cell.el.remove();
+			else if (kept !== cell.span) cell.el.setAttribute("colspan", kept);
+		}
+		const colgroup = copy.querySelector(":scope > colgroup");
+		if (colgroup) {
+			Array.from(colgroup.children).forEach((col, i) => !keep.has(i) && col.remove());
+		}
+		const data = cols.filter((c) => !keys.includes(c));
+		const first = model.columns[data[0]]?.label || "";
+		const last = model.columns[data[data.length - 1]]?.label || "";
+		const thead = copy.tHead || copy.createTHead();
+		const caption = document.createElement("tr");
+		caption.className = "pp-part-row";
+		caption.innerHTML = `<th colspan="${cols.length}">${pp.esc(
+			__("Columns part {0} of {1}", [index + 1, total])
+		)}${
+			first ? `: ${pp.esc(first)}${last && last !== first ? ` – ${pp.esc(last)}` : ""}` : ""
+		}</th>`;
+		thead.insertBefore(caption, thead.firstChild);
+		return { table: copy, cols };
+	}
+
+	// Logical grid of a table (rowspan / colspan aware): cells with their row, first column and span.
+	function table_grid(table) {
+		const rows = [];
+		if (table.tHead) rows.push(...table.tHead.rows);
+		for (const body of table.tBodies) rows.push(...body.rows);
+		if (table.tFoot) rows.push(...table.tFoot.rows);
+		const taken = [];
+		const cells = [];
+		let count = 0;
+		rows.forEach((tr, r) => {
+			taken[r] = taken[r] || [];
+			let c = 0;
+			for (const el of Array.from(tr.cells)) {
+				while (taken[r][c]) c++;
+				const span = Math.max(1, parseInt(el.getAttribute("colspan")) || 1);
+				const rowspan = Math.max(1, parseInt(el.getAttribute("rowspan")) || 1);
+				for (let dr = 0; dr < rowspan; dr++) {
+					taken[r + dr] = taken[r + dr] || [];
+					for (let dc = 0; dc < span; dc++) taken[r + dr][c + dc] = true;
+				}
+				cells.push({ el, row: r, start: c, span });
+				c += span;
+				count = Math.max(count, c);
+			}
+		});
+		const cols = table.querySelectorAll(":scope > colgroup > col").length;
+		const head_first = table.tHead && table.tHead.rows.length ? 0 : -1;
+		return { cells, count: Math.max(count, cols), head_first };
+	}
+
+	function cell_padding(table) {
+		const cell = table.querySelector("td, th");
+		if (!cell) return 8;
+		const style = getComputedStyle(cell);
+		return parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+	}
+
+	// Width of a string at f pt (bold, the widest case): the larger of the browser's and
+	// wkhtmltopdf's layout (see pdf_width).
+	let measure_ctx;
+	function text_width(text, f) {
+		measure_ctx = measure_ctx || document.createElement("canvas").getContext("2d");
+		const px = f * PT;
+		measure_ctx.font = `bold ${px}px "${FONT_FAMILY}", Arial, sans-serif`;
+		const chrome = measure_ctx.measureText(text).width * FIT_SLACK;
+		return Math.max(
+			chrome,
+			pdf_width(text, {
+				fontWeight: "bold",
+				fontSize: `${px}px`,
+				fontFamily: `"${FONT_FAMILY}", Arial, sans-serif`,
+			})
+		);
+	}
+
+	// Check of the final layout in the real DOM: no number, and no column header word, wider than
+	// its column, here and in the PDF (see pdf_width).
 	function fits(table) {
 		if (table.scrollWidth > table.parentElement.clientWidth + 1) return false;
 		const range = document.createRange();
 		for (const cell of table.querySelectorAll("td.pp-num, th")) {
+			if (cell.closest("tr.pp-part-row")) continue;
 			const style = getComputedStyle(cell);
 			const room =
 				cell.clientWidth -
@@ -637,25 +1062,32 @@ frappe.provide("pc_report_print");
 		return total;
 	}
 
-	// Splits the rendered table (and anything after it) into pages of at most `avail` px each;
-	// every page repeats the colgroup and thead. Rows are never split.
+	// ------------------------------------------------------------------ pages
+
+	// Splits the content into pages of at most `avail` px each: what comes before the table goes on
+	// the first page, every page repeats the colgroup and thead, and what comes after the table goes
+	// on the last page when it fits, else on pages of its own. Rows are never split.
 	function paginate(root, avail) {
 		const table = root.querySelector("table.pp-table");
 		if (!table) return [root.innerHTML];
+		const children = Array.from(root.children);
+		const before = children.filter((el) => el.compareDocumentPosition(table) & 4);
+		const after = children.filter((el) => el.compareDocumentPosition(table) & 2);
 		const thead = table.tHead;
 		const head_h = thead ? thead.getBoundingClientRect().height : 0;
 		const shell = table.cloneNode(false).outerHTML.replace(/<\/table>$/, "");
-		const colgroup = table.querySelector("colgroup");
+		const colgroup = table.querySelector(":scope > colgroup");
 		const top = `${shell}${colgroup ? colgroup.outerHTML : ""}${
 			thead ? thead.outerHTML : ""
 		}<tbody>`;
-		const rows = table.tBodies.length ? Array.from(table.tBodies[0].rows) : [];
+		const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows));
 		const heights = new Map(rows.map((r) => [r, r.getBoundingClientRect().height]));
 		const sum = (list) => list.reduce((a, r) => a + heights.get(r), 0);
+		const lead_h = before.reduce((a, el) => a + outer_height(el), 0);
 
 		const groups = [];
 		let current = [];
-		let used = head_h;
+		let used = lead_h + head_h;
 		for (const row of rows) {
 			const h = heights.get(row);
 			if (current.length && used + h > avail) {
@@ -685,16 +1117,25 @@ frappe.provide("pc_report_print");
 		const pages = groups.map(
 			(g) => `${top}${g.map((r) => r.outerHTML).join("")}</tbody></table>`
 		);
+		pages[0] = before.map((el) => el.outerHTML).join("") + pages[0];
 
-		// Notes etc. after the table: on the last page when they fit, else on a page of their own.
-		const after = Array.from(root.children).filter(
-			(el) => el !== table && el.compareDocumentPosition(table) & 2
-		);
-		if (after.length) {
-			const extra = after.reduce((a, el) => a + outer_height(el), 0);
-			const html = after.map((el) => el.outerHTML).join("");
-			if (used + extra <= avail) pages[pages.length - 1] += html;
-			else pages.push(html);
+		// Notes etc. after the table: on the last page when they fit, else on pages of their own.
+		let left = avail - used;
+		let page = null;
+		for (const el of after) {
+			const h = outer_height(el);
+			if (page === null && h <= left) {
+				pages[pages.length - 1] += el.outerHTML;
+				left -= h;
+				continue;
+			}
+			if (page === null || h > left) {
+				pages.push("");
+				page = pages.length - 1;
+				left = avail;
+			}
+			pages[page] += el.outerHTML;
+			left -= h;
 		}
 		return pages;
 	}

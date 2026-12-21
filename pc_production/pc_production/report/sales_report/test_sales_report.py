@@ -496,7 +496,8 @@ class TestSalesReport(FrappeTestCase):
 
 		result = run("Sales Report", filters={"company": self.company, "from_date": FROM_DATE, "to_date": TO_DATE, "report_type": "Summary"})
 		self.assertEqual(result["result"][-1]["amount"], 5000)
-		self.assertIn("sr-table", get_script("Sales Report")["html_format"])
+		# Printed by the shared print engine (public/js/pc_report_print.bundle.js): its table class.
+		self.assertIn('class="pp-table"', get_script("Sales Report")["html_format"])
 
 	def test_permissions(self):
 		user = frappe.get_doc(

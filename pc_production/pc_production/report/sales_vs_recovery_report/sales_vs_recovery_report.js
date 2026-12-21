@@ -60,7 +60,7 @@ frappe.query_reports["Sales Vs Recovery Report"] = {
 		pc_report_print.setup(report, {
 			title: __("Sales Vs Recovery Report"),
 			orientation: "Portrait",
-			font_size: 7.5,
+			font_size: 8,
 			filters: [
 				["sales_person", "Sales Man"],
 				["territory", "Region"],

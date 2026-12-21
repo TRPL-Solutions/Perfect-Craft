@@ -3,7 +3,7 @@
 
 """Server side of the shared report print engine (public/js/pc_report_print.bundle.js).
 
-get_print_header  Company name, fiscal year(s) and location for the page header.
+get_print_header  Company name, fiscal year(s), location and logo for the page header.
 get_report_pdf    Renders the HTML built by the preview to an A4 PDF with wkhtmltopdf: margins and
                   orientation from the preview, the page header (#header-html) on every page and a
                   footer (#footer-html) with "Page X of Y".
@@ -13,6 +13,8 @@ by URL, wkhtmltopdf from disk, so the column widths and font size fitted in the 
 PDF too (the server itself has no Arial).
 """
 
+import base64
+import mimetypes
 import os
 import re
 
@@ -28,6 +30,7 @@ ORIENTATIONS = ("Portrait", "Landscape")
 SIDE_MARGIN_MM = 9
 MARGIN_TOP_RANGE_MM = (10, 90)
 MARGIN_BOTTOM_RANGE_MM = (5, 30)
+LOGO_MAX_BYTES = 512 * 1024
 FONT_FAMILY = "PC Print Sans"
 FONT_FILES = {
 	"normal": ("LiberationSans-Regular.ttf", "Liberation Sans"),
@@ -46,7 +49,33 @@ def get_print_header(company, from_date=None, to_date=None):
 		from_date=getdate(from_date) if from_date else today,
 		to_date=getdate(to_date) if to_date else today,
 	)
-	return get_report_header(filters)
+	header = get_report_header(filters)
+	header["company_logo"] = get_company_logo(company)
+	return header
+
+
+def get_company_logo(company):
+	"""The Company's logo as a data: URI (the PDF renderer has no network), or None.
+
+	Only an image File the user may read, up to LOGO_MAX_BYTES; a missing or unreadable file just
+	leaves the header without a logo.
+	"""
+	url = frappe.get_cached_value("Company", company, "company_logo")
+	if not url:
+		return None
+	try:
+		file = frappe.get_doc("File", {"file_url": url})
+		if file.is_private and not file.is_downloadable():
+			return None
+		content = file.get_content()
+	except Exception:
+		return None
+	mime = mimetypes.guess_type(file.file_name or url)[0] or ""
+	if not mime.startswith("image/") or not content or len(content) > LOGO_MAX_BYTES:
+		return None
+	if isinstance(content, str):
+		content = content.encode()
+	return f"data:{mime};base64,{base64.b64encode(content).decode()}"
 
 
 @frappe.whitelist(methods=["POST"])

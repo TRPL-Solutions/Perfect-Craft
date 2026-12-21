@@ -87,7 +87,8 @@ frappe.query_reports["Year Wise Sale Summary"] = {
 		const info = (ctx) => (ctx.data || []).find((r) => r && r.row_type === "total") || {};
 		pc_report_print.setup(report, {
 			title: (ctx) => info(ctx).report_title || __("BRAND WISE SALES"),
-			orientation: "Portrait",
+			// A Cartons and a % column per brand: Portrait for a few brands, else Landscape.
+			orientation: "Auto",
 			font_size: 8,
 			subtitle: (ctx) => {
 				const sp = info(ctx).sales_person;

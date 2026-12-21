@@ -26,7 +26,9 @@ frappe.query_reports["Customer Sales Comparison"] = {
 		const info = (ctx) => (ctx.data || []).find((r) => r && r.row_type === "total") || {};
 		pc_report_print.setup(report, {
 			title: (ctx) => info(ctx).report_title || __("Customer Sales Comparison"),
-			orientation: "Landscape",
+			// One column per customer / region: Portrait when they fit at 8pt, else Landscape
+			// (and column parts with the Month column repeated when even that is too narrow).
+			orientation: "Auto",
 			font_size: 8,
 			subtitle: (ctx) => [__("Cartons"), info(ctx).scope].filter(Boolean).join("  ·  "),
 			period: pc_sf_print_period,
