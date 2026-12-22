@@ -1,7 +1,7 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// pc_cws_multi (multi-select filters on report_utils.get_filter_options) comes from here.
+// pc_cws_multi (dependent multi-select filters) comes from here.
 {% include "pc_production/pc_production/report/city_wise_sales_report/city_wise_common.js" %}
 
 frappe.query_reports["Print Customer List"] = {
@@ -21,6 +21,7 @@ frappe.query_reports["Print Customer List"] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		// Print preview / PDF of the rows and filters on screen (public/js/pc_report_print.bundle.js,
 		// table: print_customer_list.html).
 		pc_report_print.setup(report, {

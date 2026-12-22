@@ -202,6 +202,8 @@ def get_heading(filters, months, view):
 	scope = []
 	if filters.city:
 		scope.append(selection_label(filters.city, "").upper())
+	if filters.area:
+		scope.append(selection_label(filters.area, "").upper())
 	if filters.sales_person:
 		scope.append(_("S/O: {0}").format(selection_label(filters.sales_person, "")).upper())
 

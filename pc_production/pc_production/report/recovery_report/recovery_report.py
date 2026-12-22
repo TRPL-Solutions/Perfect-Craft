@@ -409,21 +409,20 @@ def get_filter_options(doctype, txt="", company=None, **kwargs):
 		return get_tree_filter_options(doctype, txt)
 
 	if doctype == "Customer":
+		# Search ID, name or A/C Code.
 		customers = frappe.get_all(
 			"Customer",
 			filters={"disabled": 0},
-			or_filters={"name": ["like", f"%{txt}%"], "customer_name": ["like", f"%{txt}%"]},
-			fields=["name", "customer_name"],
+			or_filters={
+				"name": ["like", f"%{txt}%"],
+				"customer_name": ["like", f"%{txt}%"],
+				"custom_ac_code": ["like", f"%{txt}%"],
+			},
+			fields=["name", "customer_name", "custom_ac_code"],
 			order_by="customer_name asc",
 			limit=50,
 		)
-		return [
-			{
-				"value": c.name,
-				"label": c.name if c.customer_name in (None, "", c.name) else f"{c.name}: {c.customer_name}",
-			}
-			for c in customers
-		]
+		return [{"value": c.name, "label": customer_label(c)} for c in customers]
 
 	if doctype == "Account":
 		# Receivable accounts and the groups above them (the report includes sub-accounts).
@@ -440,3 +439,13 @@ def get_filter_options(doctype, txt="", company=None, **kwargs):
 		][:50]
 
 	frappe.throw(_("Not allowed"), frappe.PermissionError)
+
+
+def customer_label(customer):
+	"""Autocomplete label (the control shows the label, not the value): A/C Code, ID and name,
+	without repeats, e.g. "12-109 · Jinnah Traders"."""
+	parts = []
+	for part in ((customer.custom_ac_code or "").strip(), customer.name, customer.customer_name or ""):
+		if part and part not in parts:
+			parts.append(part)
+	return " · ".join(parts)

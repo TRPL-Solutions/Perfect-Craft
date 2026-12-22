@@ -1,7 +1,7 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// pc_cws_multi (multi-select filters on report_utils.get_filter_options) comes from here.
+// pc_cws_multi (dependent multi-select filters) and pc_sf_link come from here.
 {% include "pc_production/pc_production/report/city_wise_sales_report/city_wise_common.js" %}
 
 frappe.query_reports["Customer Wise Discount Report"] = {
@@ -28,16 +28,9 @@ frappe.query_reports["Customer Wise Discount Report"] = {
 			default: frappe.datetime.month_end(),
 			reqd: 1,
 		},
-		{
-			// Single customer or all; not a Link (most report users cannot read Customer).
-			fieldname: "customer",
-			label: __("Customer"),
-			fieldtype: "Autocomplete",
-			get_query: () => ({
-				query: "pc_production.pc_production.report_utils.get_filter_options",
-				params: { doctype: "Customer" },
-			}),
-		},
+		// Single customer or all: a Link searchable by ID, name and A/C Code, only customers of the
+		// selected Region / City; the options stay visible to report users who cannot read Customer.
+		pc_sf_link("customer", __("Customer"), "Customer"),
 		pc_cws_multi("sales_person", __("Sales Officer"), "Sales Person"),
 		pc_cws_multi("territory", __("Region"), "Territory"),
 		pc_cws_multi("city", __("City"), "City"),
@@ -51,6 +44,7 @@ frappe.query_reports["Customer Wise Discount Report"] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		// Print preview / PDF of the rows and filters on screen (public/js/pc_report_print.bundle.js,
 		// table: customer_wise_discount_report.html).
 		pc_report_print.setup(report, {

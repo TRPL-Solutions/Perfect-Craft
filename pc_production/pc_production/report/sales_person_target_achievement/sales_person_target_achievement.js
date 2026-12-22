@@ -22,6 +22,7 @@ frappe.query_reports["Sales Person Target Achievement"] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		pc_sf_setup(report, { fields: ["sales_person", "territory"] });
 		pc_spta_add_actions(report);
 

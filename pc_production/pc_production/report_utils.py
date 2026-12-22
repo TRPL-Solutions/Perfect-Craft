@@ -38,6 +38,7 @@ from pc_production.pc_production.report.sales_person_target_achievement.sales_pe
 	get_carton_factors,
 )
 from pc_production.pc_production.report.sales_report.sales_report import (
+	NOT_AVAILABLE,
 	UNASSIGNED,
 	get_descendants,
 	get_shares,
@@ -447,19 +448,7 @@ def get_filter_options(doctype, txt="", company=None, item_group=None, **kwargs)
 	txt = (txt or "").strip()
 
 	if doctype == "City":
-		cities = frappe.db.sql(
-			"""
-			select distinct trim(addr.city)
-			from `tabAddress` addr
-			inner join `tabDynamic Link` dl on dl.parent = addr.name and dl.parenttype = 'Address'
-			where dl.link_doctype = 'Customer' and addr.disabled = 0
-				and ifnull(trim(addr.city), '') != '' and addr.city like %(txt)s
-			order by 1
-			limit 50
-			""",
-			{"txt": f"%{txt}%"},
-		)
-		return [city for (city,) in cities]
+		return get_address_cities(txt, 50)
 
 	if doctype == "SKU":
 		return get_sku_options(txt, item_group)
@@ -478,6 +467,28 @@ def get_filter_options(doctype, txt="", company=None, item_group=None, **kwargs)
 		)
 
 	return get_recovery_filter_options(doctype, txt, company=company, **kwargs)
+
+
+def get_address_cities(txt, limit):
+	"""Cities of the customer addresses the user may read (there is no City master:
+	Address.city is free text), trimmed, one entry per spelling regardless of case."""
+	rows = frappe.get_list(
+		"Address",
+		filters=[
+			["Dynamic Link", "link_doctype", "=", "Customer"],
+			["Address", "disabled", "=", 0],
+			["Address", "city", "like", f"%{txt}%"],
+		],
+		fields=["city"],
+		distinct=True,
+		limit_page_length=0,
+	)
+	cities = {}
+	for row in rows:
+		city = (row.city or "").strip()
+		if city:
+			cities.setdefault(city.lower(), city)
+	return sorted(cities.values(), key=str.lower)[: cint(limit)]
 
 
 def get_sku_options(txt, item_group=None):
@@ -523,8 +534,9 @@ def get_ordered_brands(txt=""):
 
 # Multi-select filters of the sales comparison reports. "territory" is the Region filter (the
 # customer's Territory, sub-territories included), "item_group" the Sub-Category filter (Item
-# Group, sub-groups included), "city" the city of the customer's primary address.
-SALES_FILTERS = ("customer", "territory", "city", "sales_person", "brand", "sku", "item_group")
+# Group, sub-groups included), "city" the city of the customer's primary address, "area" the Area
+# of that address (get_invoice_lines -> matches_geography).
+SALES_FILTERS = ("customer", "territory", "city", "area", "sales_person", "brand", "sku", "item_group")
 
 
 def validate_range_filters(filters, multi_filters=SALES_FILTERS):
@@ -626,15 +638,40 @@ SALES_OPTION_DOCTYPES = ("Customer", "Territory", "City", "Area", "Sales Person"
 
 @frappe.whitelist()
 def get_sales_filter_options(
-	doctype, txt="", all=0, territory=None, city=None, brand=None, item_group=None, **kwargs
+	doctype,
+	txt="",
+	all=0,
+	territory=None,
+	city=None,
+	brand=None,
+	item_group=None,
+	description=0,
+	**kwargs,
 ):
-	"""Options of the sales reports' multi-select filters, narrowed by their parent filters:
+	"""Options of the sales reports' filters, narrowed by their parent filters:
 	Region -> City -> Customer / Area, Brand / Sub-Category (Item Group) -> SKU.
 
-	Open to every desk user like get_filter_options (the reports have no roles and most users
-	cannot read these masters); returns names and labels only. all=1: every option (Select All,
+	With the user's permissions: only records the user may read (get_list), so a user without
+	read access to a master gets no options for it. all=1: every option (Select All,
 	and the check that drops child selections no longer valid after a parent changed).
+	description=1: for single-select (Autocomplete) filters, which show an option's label and
+	description but not its value: {value, label: value, description: label}.
 	"""
+	options = get_sales_filter_option_list(doctype, txt, all, territory, city, brand, item_group)
+	if not cint(description):
+		return options
+	return [
+		{"value": o["value"], "label": o["value"], "description": o.get("label") or ""}
+		if isinstance(o, dict)
+		else o
+		for o in options
+	]
+
+
+def get_sales_filter_option_list(doctype, txt, all, territory, city, brand, item_group):
+	"""Options with the user's permissions: only records of masters the user may read (role
+	permissions and User Permissions, via frappe.get_list), and only cities of addresses the
+	user may read. A user without read access to a master gets no options for it."""
 	if doctype not in SALES_OPTION_DOCTYPES:
 		frappe.throw(_("Not allowed"), frappe.PermissionError)
 
@@ -643,19 +680,24 @@ def get_sales_filter_options(
 	territories = descendants_of("Territory", get_list(territory)) if get_list(territory) else None
 	cities = {c.strip().lower() for c in get_list(city)} or None
 
-	if doctype in ("Territory", "Sales Person"):
+	if doctype in ("Territory", "Sales Person", "Item Group"):
 		conditions = {"name": ["like", f"%{txt}%"]}
 		if doctype == "Sales Person":
 			conditions["enabled"] = 1
-		return frappe.get_all(doctype, filters=conditions, order_by="lft asc", pluck="name", limit=limit)
-
-	if doctype == "Item Group":
-		return frappe.get_all(
-			"Item Group", filters={"name": ["like", f"%{txt}%"]}, pluck="name", order_by="lft asc", limit=limit
+		return frappe.get_list(
+			doctype, filters=conditions, order_by="lft asc", pluck="name", limit_page_length=limit
 		)
 
 	if doctype == "Brand":
-		return [{"value": d.name, "label": d.short_name or ""} for d in get_ordered_brands(txt)][:limit]
+		txt = txt.lower()
+		brands = [
+			d
+			for d in get_ordered_brands()
+			if txt in d.name.lower() or txt in (d.get("short_name") or "").lower()
+		]
+		allowed = set(permitted("Brand", [d.name for d in brands]))
+		options = [{"value": d.name, "label": d.get("short_name") or ""} for d in brands if d.name in allowed]
+		return options[:limit]
 
 	if doctype == "SKU":
 		return get_dependent_sku_options(txt, get_list(brand), get_list(item_group), limit)
@@ -667,6 +709,18 @@ def get_sales_filter_options(
 		return get_dependent_areas(txt, territories, cities, limit)
 
 	return get_dependent_customers(txt, territories, cities, limit)
+
+
+def permitted(doctype, names):
+	"""Those of `names` the user may read (frappe.get_list: role permissions and User
+	Permissions), in the given order."""
+	names = list(dict.fromkeys(n for n in names if n))
+	if not names:
+		return []
+	allowed = set(
+		frappe.get_list(doctype, filters={"name": ["in", names]}, pluck="name", limit_page_length=0)
+	)
+	return [n for n in names if n in allowed]
 
 
 def get_customer_cities(customers=None, territories=None):
@@ -685,54 +739,80 @@ def get_customer_cities(customers=None, territories=None):
 	return {row.customer: row.city for row in rows}
 
 
-def get_dependent_cities(txt, territories, limit):
-	if territories is None:
-		cities = get_filter_options("City", txt)
-	else:
-		cities = sorted(
-			{city for city in get_customer_cities(territories=territories).values() if city != "N/A"},
-			key=str.lower,
-		)
-		cities = [city for city in cities if txt.lower() in city.lower()]
-	return cities[:limit]
-
-
-def get_dependent_areas(txt, territories, cities, limit):
-	"""Areas of the customers' primary addresses (as the reports place sales) in the selected
-	Regions / Cities; without them every Area."""
-	if territories is None and cities is None:
-		return frappe.get_all(
-			"Area", filters={"name": ["like", f"%{txt}%"]}, pluck="name", order_by="name asc", limit=limit
-		)
+def get_option_geography(territories=None):
+	"""Customers the user may read (optionally of these Territories) with the region, city and
+	area of their primary (or first) address, as the reports place sales."""
 	conditions = {"disabled": 0}
 	if territories is not None:
 		conditions["territory"] = ["in", territories or [""]]
-	rows = frappe.get_all(
-		"Customer", filters=conditions, fields=["name as customer", "territory", "customer_primary_address"]
+	rows = frappe.get_list(
+		"Customer",
+		filters=conditions,
+		fields=["name as customer", "territory", "customer_primary_address"],
+		limit_page_length=0,
 	)
 	if rows:
 		set_customer_geography(rows)
-	areas = {
-		row.area
-		for row in rows
-		if row.area != "N/A" and (cities is None or row.city.strip().lower() in cities)
-	}
-	return sorted((a for a in areas if txt.lower() in a.lower()), key=str.lower)[:limit]
+	return rows
+
+
+def get_dependent_cities(txt, territories, limit):
+	if territories is None:
+		# Every city of the customer addresses the user may read, up to `limit` (all=1 must see
+		# them all: Select All, pruning child filters).
+		return get_address_cities(txt, limit)
+	cities = sorted(
+		{row.city for row in get_option_geography(territories) if row.city != NOT_AVAILABLE},
+		key=str.lower,
+	)
+	return [city for city in cities if txt.lower() in city.lower()][:limit]
+
+
+def get_dependent_areas(txt, territories, cities, limit):
+	"""Area records the user may read, searchable by name, city and province (the Area search
+	fields), labelled "city, province".
+
+	With a Region and / or City: an Area is valid when a customer there has it on the primary
+	address (as the reports place sales) or when the Area record itself is in one of those
+	cities (Area.city), so an Area of the city without customers yet is not left out. City
+	without Region: that city; Region without City: the cities of the Region's customers."""
+	areas = frappe.get_list(
+		"Area", fields=["name", "city", "province"], order_by="name asc", limit_page_length=0
+	)
+	if territories is not None or cities is not None:
+		rows = get_option_geography(territories)
+		if cities is not None:
+			rows = [row for row in rows if row.city.strip().lower() in cities]
+		used = {row.area for row in rows if row.area != NOT_AVAILABLE}
+		in_cities = cities if cities is not None else {row.city.strip().lower() for row in rows}
+		areas = [a for a in areas if a.name in used or (a.city or "").strip().lower() in in_cities]
+
+	txt = txt.lower()
+	areas = [
+		a
+		for a in areas
+		if txt in a.name.lower() or txt in (a.city or "").lower() or txt in (a.province or "").lower()
+	]
+	return [
+		{"value": a.name, "label": ", ".join(part for part in (a.city, a.province) if part)}
+		for a in areas
+	][:limit]
 
 
 def get_dependent_customers(txt, territories, cities, limit):
+	"""Customers the user may read, searchable by ID, name and A/C Code."""
 	conditions = {"disabled": 0}
 	if territories is not None:
 		conditions["territory"] = ["in", territories or [""]]
 	if cities is not None:
 		in_city = [
-			customer
-			for customer, city in get_customer_cities(territories=territories).items()
-			if city.strip().lower() in cities
+			row.customer
+			for row in get_option_geography(territories)
+			if row.city.strip().lower() in cities
 		]
 		conditions["name"] = ["in", in_city or [""]]
 
-	customers = frappe.get_all(
+	customers = frappe.get_list(
 		"Customer",
 		filters=conditions,
 		or_filters={
@@ -744,17 +824,89 @@ def get_dependent_customers(txt, territories, cities, limit):
 		else None,
 		fields=["name", "customer_name", "custom_ac_code"],
 		order_by="customer_name asc",
-		limit=limit,
+		limit_page_length=limit,
 	)
-	return [
-		{
-			"value": c.name,
-			"label": " · ".join(
-				part for part in ((c.custom_ac_code or "").strip(), c.customer_name if c.customer_name != c.name else "") if part
-			),
+	return [{"value": c.name, "label": link_description(c)} for c in customers]
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def get_customer_link_options(doctype, txt, searchfield, start, page_len, filters):
+	"""Search query of the Sales Report's Customer (A/c. Code) Link filter. The standard Customer
+	search does not look at the A/C Code; this one searches the ID, name and A/C Code, only
+	customers of the selected Region (sub-regions included, as the report filters them), with the
+	user's Customer permissions (frappe.get_list) like the standard search."""
+	conditions = {"disabled": 0}
+	territory = (filters or {}).get("territory")
+	if territory:
+		conditions["territory"] = ["in", descendants_of("Territory", [territory])]
+	txt = (txt or "").strip()
+	customers = frappe.get_list(
+		"Customer",
+		filters=conditions,
+		or_filters={
+			"name": ["like", f"%{txt}%"],
+			"customer_name": ["like", f"%{txt}%"],
+			"custom_ac_code": ["like", f"%{txt}%"],
 		}
-		for c in customers
-	]
+		if txt
+		else None,
+		fields=["name", "customer_name", "custom_ac_code"],
+		order_by="customer_name asc",
+		limit_start=start,
+		limit_page_length=page_len,
+	)
+	return [(c.name, link_description(c)) for c in customers]
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def get_link_filter_options(doctype, txt, searchfield, start, page_len, filters, as_dict=False):
+	"""Search query of the reports' master filters: the Link filters (sales_filters_common.js
+	pc_sf_link; Frappe also validates the chosen value through it) and the Advanced Search
+	dialog of the multi-select filters (pc_sf_multi). Customer, Region, Area, Sales Person,
+	Brand, SKU, Item Group and the Recovery reports' Debtors A/c.
+
+	The same options as the dropdowns (get_sales_filter_options), with the user's permissions,
+	narrowed by the parent filters in `filters` (territory, city, brand, item_group: a value or
+	a JSON list; Account: company)."""
+	filters = frappe._dict(filters or {})
+	if doctype == "Account":
+		options = get_receivable_accounts(txt, filters.company)
+	else:
+		options = get_sales_filter_option_list(
+			doctype, txt, 1, filters.territory, filters.city, filters.brand, filters.item_group
+		)
+	rows = [(o, "") if isinstance(o, str) else (o["value"], o.get("label") or "") for o in options]
+	rows = rows[start : start + page_len]
+	if as_dict:
+		return [frappe._dict(name=name, description=label) for name, label in rows]
+	return rows
+
+
+def get_receivable_accounts(txt, company=None):
+	"""Receivable accounts and the groups above them (the report includes sub-accounts) that the
+	user may read, of the company when given."""
+	conditions = {"disabled": 0}
+	if company:
+		conditions["company"] = company
+	accounts = frappe.get_list(
+		"Account", filters=conditions, fields=["name", "lft", "rgt", "account_type"], limit_page_length=0
+	)
+	receivable = [a for a in accounts if a.account_type == "Receivable"]
+	txt = (txt or "").lower()
+	return [
+		a.name
+		for a in sorted(accounts, key=lambda a: a.lft)
+		if txt in a.name.lower() and any(a.lft <= r.lft and r.rgt <= a.rgt for r in receivable)
+	][:OPTION_LIMIT]
+
+
+def link_description(customer):
+	"""Shown under the customer in the Link dropdown: "A/C Code · name" (name only when not the ID)."""
+	code = (customer.custom_ac_code or "").strip()
+	name = customer.customer_name if customer.customer_name != customer.name else ""
+	return " · ".join(part for part in (code, name) if part)
 
 
 def get_dependent_sku_options(txt, brands, item_groups, limit):
@@ -767,15 +919,17 @@ def get_dependent_sku_options(txt, brands, item_groups, limit):
 			conditions["brand"] = ["in", brands]
 		if item_groups:
 			conditions["item_group"] = ["in", descendants_of("Item Group", item_groups)]
-		allowed = set(frappe.get_all("Item", filters=conditions, pluck="custom_sku", distinct=True))
+		allowed = set(frappe.get_list("Item", filters=conditions, pluck="custom_sku", distinct=True))
 
 	txt = txt.lower()
-	return [
-		{"value": d.name, "label": d.item_group or ""}
+	skus = [
+		d
 		for d in get_ordered_skus()
 		if (txt in d.name.lower() or txt in (d.item_group or "").lower())
 		and (allowed is None or d.name in allowed)
-	][:limit]
+	]
+	readable = set(permitted("SKU", [d.name for d in skus]))
+	return [{"value": d.name, "label": d.item_group or ""} for d in skus if d.name in readable][:limit]
 
 
 # ============================================================

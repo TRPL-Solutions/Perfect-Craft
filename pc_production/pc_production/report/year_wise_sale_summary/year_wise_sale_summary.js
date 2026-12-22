@@ -67,10 +67,12 @@ frappe.query_reports["Year Wise Sale Summary"] = {
 		// One, several or all customers (searchable by A/C Code); Region -> City -> Customer and
 		// Brand / Sub-Category -> SKU narrow each other.
 		...pc_sf_common_multi(),
-		pc_cws_multi("area", __("Area"), "Area"),
+		// Dependent on Region / City like the other location filters.
+		pc_sf_multi("area", __("Area"), "Area"),
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		pc_sf_setup(report, {
 			fields: ["brand", "territory", "sales_person", "item_group"],
 			// Same month last year to the current month, as the filters open.

@@ -108,6 +108,8 @@ def get_heading(filters, months, view):
 	scope = selection_label(filters.territory, "").upper() if filters.territory else ""
 	if not scope and filters.city:
 		scope = selection_label(filters.city, "").upper()
+	if not scope and filters.area:
+		scope = selection_label(filters.area, "").upper()
 	what = {REGION_WISE: _("REGION WISE SALES"), CITY_WISE: _("CITY WISE SALES"), OFFICER_WISE: _("SALES OFFICER WISE SALES")}[view]
 	title = f"{what} ({range_label(months)})"
 	if scope:

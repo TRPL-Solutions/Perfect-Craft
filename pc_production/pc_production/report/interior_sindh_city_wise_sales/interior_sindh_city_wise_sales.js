@@ -17,10 +17,11 @@ frappe.query_reports["Interior Sindh City Wise Sales"] = {
 			default: "City Wise",
 			reqd: 1,
 		},
-		...pc_sf_common_multi(),
+		...pc_sf_all_multi(),
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		pc_sf_setup(report, { fields: ["brand", "territory", "sales_person", "item_group"] });
 		const info = (ctx) => (ctx.data || []).find((r) => r && r.row_type === "total") || {};
 		pc_report_print.setup(report, {

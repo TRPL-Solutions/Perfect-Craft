@@ -1,7 +1,7 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// pc_cws_multi (multi-select filters on report_utils.get_filter_options) comes from here.
+// pc_cws_multi (dependent multi-select filters) and pc_sf_link come from here.
 {% include "pc_production/pc_production/report/city_wise_sales_report/city_wise_common.js" %}
 
 const PC_SPYW_REPORT = "Sales Person Year Wise Summary";
@@ -39,16 +39,9 @@ frappe.query_reports[PC_SPYW_REPORT] = {
 			default: frappe.datetime.month_end(),
 			reqd: 1,
 		},
-		{
-			// Single customer or all, searchable by A/C Code; not a Link (most report users cannot
-			// read Customer).
-			fieldname: "customer",
-			label: __("Customer (A/C Code)"),
-			fieldtype: "Autocomplete",
-			get_query: () => ({
-				query: "pc_production.pc_production.report.sales_person_year_wise_summary.sales_person_year_wise_summary.get_customer_options",
-			}),
-		},
+		// Single customer or all: a Link searchable by A/C Code, ID or name, only customers of the
+		// selected Region / City; the options stay visible to report users who cannot read Customer.
+		pc_sf_link("customer", __("Customer (A/C Code)"), "Customer"),
 		pc_cws_multi("sales_person", __("Sales Person"), "Sales Person"),
 		pc_cws_multi("territory", __("Region"), "Territory"),
 		pc_cws_multi("city", __("City"), "City"),
@@ -62,6 +55,7 @@ frappe.query_reports[PC_SPYW_REPORT] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		// Once per page load: hide the heading on other routes (see pc_spyw_toggle_heading).
 		if (!window.pc_spyw_route_hook) {
 			frappe.router.on("change", pc_spyw_toggle_heading);

@@ -1,6 +1,10 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
+// pc_sf_link (Link filters on the masters; a Customer outside a newly selected Region is
+// removed) comes from here:
+// {% include "pc_production/pc_production/report/sales_filters_common.js" %}
+
 frappe.query_reports["Sales Vs Recovery Report"] = {
 	filters: [
 		{
@@ -25,36 +29,23 @@ frappe.query_reports["Sales Vs Recovery Report"] = {
 			default: frappe.datetime.month_end(),
 			reqd: 1,
 		},
-		{
-			fieldname: "sales_person",
-			label: __("Sales Man"),
-			fieldtype: "Autocomplete",
-			get_query: () => pc_sales_vs_recovery_options("Sales Person"),
-		},
-		{
-			fieldname: "territory",
-			label: __("Region"),
-			fieldtype: "Autocomplete",
-			get_query: () => pc_sales_vs_recovery_options("Territory"),
-		},
-		{
-			fieldname: "customer",
-			label: __("Customer"),
-			fieldtype: "Autocomplete",
-			get_query: () => pc_sales_vs_recovery_options("Customer"),
-		},
-		{
-			fieldname: "debtors_account",
-			label: __("Debtors A/c."),
-			fieldtype: "Autocomplete",
-			get_query: () =>
-				pc_sales_vs_recovery_options("Account", {
-					company: frappe.query_report.get_filter_value("company"),
-				}),
-		},
+		// Native Links on the masters (open, Advanced Search, Create a new by permission); the
+		// options stay visible to report users who cannot read the masters (report_utils.
+		// get_link_filter_options). Customer: searchable by A/C Code, only the Region's customers.
+		pc_sf_link("sales_person", __("Sales Man"), "Sales Person"),
+		pc_sf_link("territory", __("Region"), "Territory"),
+		pc_sf_link("customer", __("Customer"), "Customer"),
+		pc_sf_link("debtors_account", __("Debtors A/c."), "Account", {
+			// Receivable accounts (and their groups) of the selected company.
+			link_filters: () => {
+				const company = frappe.query_report.get_filter_value("company");
+				return company ? { company } : {};
+			},
+		}),
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		// Print preview / PDF of the rows and filters on screen (public/js/pc_report_print.bundle.js,
 		// table: recovery_print_layout.html).
 		pc_report_print.setup(report, {
@@ -83,12 +74,3 @@ frappe.query_reports["Sales Vs Recovery Report"] = {
 		return value;
 	},
 };
-
-// Not Link fields: the report is open to every desk user, and most have no permission on
-// these doctypes (see recovery_report.get_filter_options).
-function pc_sales_vs_recovery_options(doctype, params = {}) {
-	return {
-		query: "pc_production.pc_production.report.recovery_report.recovery_report.get_filter_options",
-		params: { doctype, ...params },
-	};
-}

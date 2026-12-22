@@ -16,10 +16,11 @@ frappe.query_reports["Customer Sales Comparison"] = {
 			default: "Customer Wise",
 			reqd: 1,
 		},
-		...pc_sf_common_multi(),
+		...pc_sf_all_multi(),
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		pc_sf_setup(report, { fields: ["brand", "territory", "sales_person", "item_group"] });
 		// Print preview / PDF of the rows and filters on screen (public/js/pc_report_print.bundle.js,
 		// table: customer_sales_comparison.html). Title, period and scope come from the TOTAL CTN row.

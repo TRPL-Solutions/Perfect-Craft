@@ -1,6 +1,9 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
+// pc_sf_link (Link filters on the masters) comes from here:
+// {% include "pc_production/pc_production/report/sales_filters_common.js" %}
+
 const PC_AGEING_REPORT = "Ageing Report Single Account";
 
 // Every query report shares one page, so the A/C header added above the table would stay when the
@@ -22,17 +25,9 @@ frappe.query_reports[PC_AGEING_REPORT] = {
 			default: frappe.defaults.get_user_default("Company"),
 			reqd: 1,
 		},
-		{
-			// Single customer, searchable by A/C Code; not a Link (most report users cannot read
-			// Customer).
-			fieldname: "customer",
-			label: __("Customer (A/C Code)"),
-			fieldtype: "Autocomplete",
-			reqd: 1,
-			get_query: () => ({
-				query: "pc_production.pc_production.report.ageing_report_single_account.ageing_report_single_account.get_customer_options",
-			}),
-		},
+		// Single customer: a Link searchable by A/C Code, ID or name; the options stay visible to
+		// report users who cannot read Customer (report_utils.get_link_filter_options).
+		pc_sf_link("customer", __("Customer (A/C Code)"), "Customer", { reqd: 1 }),
 		{
 			fieldname: "as_on_date",
 			label: __("As On Date"),
@@ -43,6 +38,7 @@ frappe.query_reports[PC_AGEING_REPORT] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		// Once per page load: hide the header on other routes (see pc_ageing_toggle_header).
 		if (!window.pc_ageing_route_hook) {
 			frappe.router.on("change", pc_ageing_toggle_header);

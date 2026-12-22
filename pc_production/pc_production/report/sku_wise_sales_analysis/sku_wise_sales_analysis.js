@@ -1,6 +1,9 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
+// pc_sf_multi (dependent multi-select filters) comes from here:
+// {% include "pc_production/pc_production/report/sales_filters_common.js" %}
+
 const PC_SKU_MONTHS = [
 	"January",
 	"February",
@@ -15,7 +18,6 @@ const PC_SKU_MONTHS = [
 	"November",
 	"December",
 ];
-const PC_SKU_OPTIONS = "pc_production.pc_production.report_utils.get_filter_options";
 const PC_SKU_FOOTER = ["total", "average", "max", "min", "share"];
 
 frappe.query_reports["SKU Wise Sales Analysis"] = {
@@ -41,9 +43,8 @@ frappe.query_reports["SKU Wise Sales Analysis"] = {
 		// Sub Category = Brand, SKU = size.
 		pc_sku_multi("brand", __("Sub Category (Brand)"), "Brand"),
 		pc_sku_multi("item_group", __("Item Group"), "Item Group"),
-		pc_sku_multi("sku", __("SKU"), "SKU", () => ({
-			item_group: frappe.query_report.get_filter_value("item_group") || [],
-		})),
+		// Only the SKUs of the selected Brands / Item Groups (pc_sf_dependencies).
+		pc_sku_multi("sku", __("SKU"), "SKU"),
 		{
 			fieldname: "chart",
 			label: __("Chart"),
@@ -67,6 +68,7 @@ frappe.query_reports["SKU Wise Sales Analysis"] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		// Print preview / PDF of the rows and filters on screen (public/js/pc_report_print.bundle.js,
 		// table: sku_wise_sales_analysis.html).
 		pc_report_print.setup(report, {
@@ -171,27 +173,12 @@ function pc_sku_select(fieldname, label, options, value) {
 	return { fieldname, label, fieldtype: "Select", options, default: value, reqd: 1 };
 }
 
-// Not Link fields: the report is open to every desk user, and most have no permission on
-// these doctypes (see report_utils.get_filter_options).
-function pc_sku_multi(fieldname, label, doctype, extra_args) {
-	return {
-		fieldname,
-		label,
-		fieldtype: "MultiSelectList",
-		get_data: (txt) =>
-			frappe
-				.call({
-					method: PC_SKU_OPTIONS,
-					args: { doctype, txt, ...(extra_args ? extra_args() : {}) },
-				})
-				.then((r) =>
-					(r.message || []).map((option) =>
-						typeof option === "string"
-							? { value: option, description: "" }
-							: { value: option.value, description: option.label || "" }
-					)
-				),
-	};
+// Not Link fields: the report is open to every desk user, and most have no permission on these
+// doctypes. The options come from report_utils.get_sales_filter_options (sales_filters_common.js):
+// every match (Select All covers them all), narrowed by the parent filters (Region -> City ->
+// Area / Customer, Brand / Item Group -> SKU), invalid child selections removed on a parent change.
+function pc_sku_multi(fieldname, label, doctype) {
+	return pc_sf_multi(fieldname, label, doctype);
 }
 
 function pc_sku_default_start_month() {

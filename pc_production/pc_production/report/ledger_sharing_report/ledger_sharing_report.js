@@ -1,6 +1,9 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
+// pc_sf_link (Link filters on the masters) comes from here:
+// {% include "pc_production/pc_production/report/sales_filters_common.js" %}
+
 // Customers of a Sales Officer with a checkbox each (all ticked); Download / Share / WhatsApp /
 // Email send the ledgers of the ticked customers only (see ledger_sharing_report.py).
 
@@ -176,16 +179,7 @@ frappe.query_reports["Ledger Sharing Report"] = {
 			default: frappe.defaults.get_user_default("Company"),
 			reqd: 1,
 		},
-		{
-			fieldname: "sales_person",
-			label: __("Sales Officer"),
-			fieldtype: "Autocomplete",
-			reqd: 1,
-			get_query: () => ({
-				query: "pc_production.pc_production.report_utils.get_filter_options",
-				params: { doctype: "Sales Person" },
-			}),
-		},
+		pc_sf_link("sales_person", __("Sales Officer"), "Sales Person", { reqd: 1 }),
 		{
 			fieldname: "from_date",
 			label: __("Ledger From Date"),
@@ -203,6 +197,7 @@ frappe.query_reports["Ledger Sharing Report"] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		// Inner toolbar buttons are cleared by the desk when another report opens.
 		report.page.add_inner_button(__("Download PDFs"), pc_lsr_download_zip, __("Share / Send"));
 		report.page.add_inner_button(__("Share"), pc_lsr_share, __("Share / Send"));

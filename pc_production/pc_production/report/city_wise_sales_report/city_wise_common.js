@@ -5,6 +5,9 @@
 // Wise Sales), pulled in with an include directive. Function declarations only: the file is evaluated
 // once per report that includes it, in the page's global scope.
 
+// pc_sf_multi (dependent multi-select filters) comes from here:
+// {% include "pc_production/pc_production/report/sales_filters_common.js" %}
+
 // options: exclude (filter fieldnames to drop), defaults ({fieldname: value}), print_title.
 function pc_city_wise_settings(options) {
 	options = options || {};
@@ -101,6 +104,7 @@ function pc_city_wise_settings(options) {
 		],
 
 		onload(report) {
+			pc_sf_dropdowns(report);
 			// Print preview / PDF of the rows and filters on screen (public/js/pc_report_print.bundle.js,
 			// table: city_wise_sales_report.html).
 			pc_report_print.setup(report, {
@@ -159,8 +163,6 @@ function pc_city_wise_settings(options) {
 	return settings;
 }
 
-// Not Link fields: the report is open to every desk user, and most have no permission on
-// these doctypes (see report_utils.get_filter_options).
 // Whole cartons on screen for Float columns with precision 0 (Frappe formats a Float with
 // precision 0 at the system precision, e.g. "110.000"); null for every other cell.
 function pc_cws_whole_number(value, column) {
@@ -169,26 +171,14 @@ function pc_cws_whole_number(value, column) {
 	return `<div style="text-align: right">${format_number(value, null, 0)}</div>`;
 }
 
-// extra_args: optional fn() -> more arguments for get_filter_options (e.g. the SKU filter's item_group).
-function pc_cws_multi(fieldname, label, doctype, extra_args) {
-	return {
-		fieldname,
-		label,
-		fieldtype: "MultiSelectList",
-		get_data: (txt) =>
-			frappe
-				.call({
-					method: "pc_production.pc_production.report_utils.get_filter_options",
-					args: { doctype, txt, ...(extra_args ? extra_args() : {}) },
-				})
-				.then((r) =>
-					(r.message || []).map((option) =>
-						typeof option === "string"
-							? { value: option, description: "" }
-							: { value: option.value, description: option.label || "" }
-					)
-				),
-	};
+// Multi-select filters (City, Region, Area, Sales Officer, Brand, Item Group, SKU, Customer) of
+// sales_filters_common.js: every matching option (Select All covers them all), narrowed by the
+// parent filters (Region -> City -> Area / Customer, Brand / Item Group -> SKU), with child
+// selections that a parent change makes invalid removed before the report runs again.
+// Not Link fields: the report is open to every desk user, and most have no permission on these
+// doctypes (see report_utils.get_sales_filter_options).
+function pc_cws_multi(fieldname, label, doctype) {
+	return pc_sf_multi(fieldname, label, doctype);
 }
 
 function pc_cws_add_styles() {

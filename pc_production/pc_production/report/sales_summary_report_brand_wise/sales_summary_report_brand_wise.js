@@ -1,7 +1,7 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// pc_cws_multi (multi-select filters on report_utils.get_filter_options) comes from here.
+// pc_cws_multi (dependent multi-select filters) and pc_sf_link come from here.
 {% include "pc_production/pc_production/report/city_wise_sales_report/city_wise_common.js" %}
 
 frappe.query_reports["Sales Summary Report Brand Wise"] = {
@@ -28,16 +28,9 @@ frappe.query_reports["Sales Summary Report Brand Wise"] = {
 			default: frappe.datetime.month_end(),
 			reqd: 1,
 		},
-		{
-			// Single customer or all; not a Link (most report users cannot read Customer).
-			fieldname: "customer",
-			label: __("Customer"),
-			fieldtype: "Autocomplete",
-			get_query: () => ({
-				query: "pc_production.pc_production.report_utils.get_filter_options",
-				params: { doctype: "Customer" },
-			}),
-		},
+		// Single customer or all: a Link searchable by ID, name and A/C Code, only customers of the
+		// selected Region / City; the options stay visible to report users who cannot read Customer.
+		pc_sf_link("customer", __("Customer"), "Customer"),
 		// Sub-Category = Brand, Category = Item Group, SKU = size.
 		pc_cws_multi("brand", __("Brand (Sub-Category)"), "Brand"),
 		// Default Electrodes: set in onload (a MultiSelectList ignores df.default when the report
@@ -45,9 +38,8 @@ frappe.query_reports["Sales Summary Report Brand Wise"] = {
 		Object.assign(pc_cws_multi("item_group", __("Category"), "Item Group"), {
 			default: ["Electrodes"],
 		}),
-		pc_cws_multi("sku", __("SKU"), "SKU", () => ({
-			item_group: frappe.query_report.get_filter_value("item_group") || [],
-		})),
+		// Only the SKUs of the selected Brands / Categories (pc_sf_dependencies).
+		pc_cws_multi("sku", __("SKU"), "SKU"),
 		{
 			fieldname: "packing",
 			label: __("Packing"),
@@ -65,6 +57,7 @@ frappe.query_reports["Sales Summary Report Brand Wise"] = {
 	],
 
 	onload(report) {
+		pc_sf_dropdowns(report);
 		const category = report.get_filter("item_group");
 		if (category && !(category.get_value() || []).length) {
 			category.set_value(["Electrodes"]);
