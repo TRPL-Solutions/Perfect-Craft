@@ -372,7 +372,12 @@ fixtures = [
 
 # Shared "Print Report" preview / PDF engine of the script reports. A bundle: bench build gives it
 # a content-hashed file name, so browsers load the new version after every build.
-app_include_js = ["pc_report_print.bundle.js"]
+app_include_js = [
+    "pc_report_print.bundle.js",
+    # City master: Link fields on City clean their spacing; Customer / Supplier quick entry City
+    # picked from the master
+    "pc_city.bundle.js",
+]
 
 
 doctype_js = {
@@ -416,6 +421,16 @@ override_doctype_class = {
 # Code as the name when Item Naming By = Naming Series
 extend_doctype_class = {
     "Item": "pc_production.item_code.AutoItemCodeNaming",
+    # City fields: clean spacing and the City master's spelling of an existing city before
+    # Frappe's link check, which runs ahead of every document hook (pc_production/city.py)
+    "Address": "pc_production.city.CityLinkNormalizer",
+    "Area": "pc_production.city.CityLinkNormalizer",
+    "Delivery Note": "pc_production.city.CityLinkNormalizer",
+    "Monthly Sales Target": "pc_production.city.CityLinkNormalizer",
+    "Lead": "pc_production.city.CityLinkNormalizer",
+    "Opportunity": "pc_production.city.CityLinkNormalizer",
+    "Warehouse": "pc_production.city.CityLinkNormalizer",
+    "Tax Rule": "pc_production.city.CityLinkNormalizer",
 }
 
 
@@ -533,6 +548,10 @@ jinja = {
 
 
 after_migrate = [
+
+    # Portal "addresses" Web Form: City as a Link to the City master (re-applied after an
+    # ERPNext update re-syncs the form)
+    "pc_production.city.link_web_form_city_fields",
 
     # "pc_production.pc_production.doctype.bom.bom.after_migrate",
 

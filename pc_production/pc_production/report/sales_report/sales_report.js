@@ -1,7 +1,7 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// Dependent Region -> City -> Area / Customer filters (pc_sf_single, pc_sf_link, pc_sf_on_change):
+// Dependent Region -> City -> Area / Customer filters (pc_sf_link, pc_sf_on_change):
 // {% include "pc_production/pc_production/report/sales_filters_common.js" %}
 
 frappe.query_reports["Sales Report"] = {
@@ -65,10 +65,9 @@ frappe.query_reports["Sales Report"] = {
 			// Drops a City / Area / Customer outside the new Region, then runs the report.
 			on_change: (report) => pc_sf_on_change(report || frappe.query_report, "territory"),
 		},
-		// City: the customers' address cities (there is no City master, so a searchable dropdown,
-		// not a Link); Area: a Link on the Area master (Address.custom_area). Both list their
-		// options on click and narrow to the selected Region (Area also to the City).
-		pc_sf_single("city", __("City"), "City"),
+		// City: a Link on the City master (Address.city); Area: a Link on the Area master
+		// (Address.custom_area). Both narrow to the selected Region (Area also to the City).
+		pc_sf_link("city", __("City"), "City"),
 		pc_sf_link("area", __("Area"), "Area"),
 		{
 			fieldname: "sales_person",

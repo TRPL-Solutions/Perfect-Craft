@@ -12,9 +12,10 @@
   {
    "description": "A city of the target's Region: the City of the region's customers' addresses.",
    "fieldname": "city",
-   "fieldtype": "Autocomplete",
+   "fieldtype": "Link",
    "in_list_view": 1,
    "label": "City",
+   "options": "City",
    "reqd": 1
   },
   {
@@ -31,7 +32,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-01 10:00:00.000000",
+ "modified": "2026-12-24 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "PC Production",
  "name": "Monthly Sales Target City",

@@ -9,3 +9,5 @@ pc_production.patches.ensure_purchase_invoice_gate_pass_field
 pc_production.patches.enable_delete_linked_ledger_entries
 pc_production.patches.set_landed_cost_voucher_totals
 pc_production.patches.remove_work_order_cost_center
+pc_production.patches.create_city_master
+pc_production.patches.link_more_city_fields

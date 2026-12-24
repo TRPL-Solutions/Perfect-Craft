@@ -448,7 +448,7 @@ def get_filter_options(doctype, txt="", company=None, item_group=None, **kwargs)
 	txt = (txt or "").strip()
 
 	if doctype == "City":
-		return get_address_cities(txt, 50)
+		return get_master_cities(txt, 50)
 
 	if doctype == "SKU":
 		return get_sku_options(txt, item_group)
@@ -469,26 +469,15 @@ def get_filter_options(doctype, txt="", company=None, item_group=None, **kwargs)
 	return get_recovery_filter_options(doctype, txt, company=company, **kwargs)
 
 
-def get_address_cities(txt, limit):
-	"""Cities of the customer addresses the user may read (there is no City master:
-	Address.city is free text), trimmed, one entry per spelling regardless of case."""
-	rows = frappe.get_list(
-		"Address",
-		filters=[
-			["Dynamic Link", "link_doctype", "=", "Customer"],
-			["Address", "disabled", "=", 0],
-			["Address", "city", "like", f"%{txt}%"],
-		],
-		fields=["city"],
-		distinct=True,
-		limit_page_length=0,
+def get_master_cities(txt, limit):
+	"""City master records the user may read, by name; a newly created city is listed at once."""
+	return frappe.get_list(
+		"City",
+		filters={"name": ["like", f"%{txt}%"]} if txt else None,
+		pluck="name",
+		order_by="name asc",
+		limit_page_length=cint(limit),
 	)
-	cities = {}
-	for row in rows:
-		city = (row.city or "").strip()
-		if city:
-			cities.setdefault(city.lower(), city)
-	return sorted(cities.values(), key=str.lower)[: cint(limit)]
 
 
 def get_sku_options(txt, item_group=None):
@@ -670,8 +659,9 @@ def get_sales_filter_options(
 
 def get_sales_filter_option_list(doctype, txt, all, territory, city, brand, item_group):
 	"""Options with the user's permissions: only records of masters the user may read (role
-	permissions and User Permissions, via frappe.get_list), and only cities of addresses the
-	user may read. A user without read access to a master gets no options for it."""
+	permissions and User Permissions, via frappe.get_list); with a Region, the cities of the
+	Region's customers the user may read. A user without read access to a master gets no options
+	for it."""
 	if doctype not in SALES_OPTION_DOCTYPES:
 		frappe.throw(_("Not allowed"), frappe.PermissionError)
 
@@ -758,9 +748,9 @@ def get_option_geography(territories=None):
 
 def get_dependent_cities(txt, territories, limit):
 	if territories is None:
-		# Every city of the customer addresses the user may read, up to `limit` (all=1 must see
-		# them all: Select All, pruning child filters).
-		return get_address_cities(txt, limit)
+		# Every City master record, up to `limit` (all=1 must see them all: Select All, pruning
+		# child filters).
+		return get_master_cities(txt, limit)
 	cities = sorted(
 		{row.city for row in get_option_geography(territories) if row.city != NOT_AVAILABLE},
 		key=str.lower,

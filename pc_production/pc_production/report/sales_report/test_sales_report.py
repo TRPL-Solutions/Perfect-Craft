@@ -16,6 +16,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
 from pc_production.pc_production.report.sales_report.sales_report import execute
+from pc_production.pc_production.doctype.city.test_city import make_city
 
 PREFIX = "SR-TEST"
 FROM_DATE, TO_DATE = "2099-10-01", "2099-10-10"
@@ -606,6 +607,7 @@ def make_customer(name, territory, customer_group):
 
 
 def make_address(customer, city, area, is_primary=0):
+	make_city(city)
 	address = frappe.get_doc(
 		{
 			"doctype": "Address",

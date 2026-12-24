@@ -15,6 +15,7 @@ from frappe.utils import flt, nowdate
 
 from pc_production.pc_production.doctype.delivery_note.delivery_note import TRANSPORT_ITEM_CODE
 from pc_production.pc_production.doctype.transporter_rate.transporter_rate import get_transporter_rate
+from pc_production.pc_production.doctype.city.test_city import make_city
 
 PREFIX = "TRRT"
 # Fixtures are created by the test itself
@@ -42,6 +43,7 @@ class TestTransporterRate(FrappeTestCase):
 			).insert().name
 
 		def area(name):
+			make_city("Karachi")
 			return frappe.get_doc({"doctype": "Area", "area_name": f"{PREFIX} {name}", "city": "Karachi"}).insert().name
 
 		cls.t1, cls.t2 = supplier("Swift Cargo"), supplier("Hilal Goods")

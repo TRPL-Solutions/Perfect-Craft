@@ -49,6 +49,7 @@ from pc_production.pc_production.report.year_wise_sale_summary.year_wise_sale_su
 	execute as run_brand_report,
 )
 from pc_production.pc_production import report_utils
+from pc_production.pc_production.doctype.city.test_city import make_city
 
 PREFIX = "SCT"
 PERIOD = {"from_month": "November", "from_year": 2098, "to_month": "February", "to_year": 2099}
@@ -286,7 +287,8 @@ class TestSalesComparisonReports(FrappeTestCase):
 		options = report_utils.get_sales_filter_options
 		self.assertEqual(options("City", territory=[self.south], all=1), ["Karachi"])
 		self.assertIn("Lahore", options("City", territory=[self.region], all=1))
-		customers = [o["value"] for o in options("Customer", city=["Lahore"], all=1)]
+		# Only this test's customers: the site may have real customers in Lahore too.
+		customers = [o["value"] for o in options("Customer", city=["Lahore"], all=1) if o["value"].startswith(PREFIX)]
 		self.assertEqual(customers, [self.cust_b])
 		customers = [o["value"] for o in options("Customer", territory=[self.south], all=1)]
 		self.assertEqual(customers, [self.cust_a])
@@ -789,6 +791,7 @@ def make_customer(name, territory, customer_group):
 
 
 def make_address(customer, city):
+	make_city(city)
 	return frappe.get_doc(
 		{
 			"doctype": "Address",

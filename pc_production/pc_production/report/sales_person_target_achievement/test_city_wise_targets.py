@@ -37,6 +37,7 @@ from pc_production.pc_production.report.customer_sales_comparison.test_customer_
 from pc_production.pc_production.report.sales_person_target_achievement import (
 	sales_person_target_achievement as target_report,
 )
+from pc_production.pc_production.doctype.city.test_city import make_city
 
 PREFIX = "CWT"
 NOV = {"from_month": "November", "from_year": 2097, "to_month": "November", "to_year": 2097}
@@ -115,6 +116,7 @@ class TestCityWiseTargets(FrappeTestCase):
 		cls.fayyaz = make_tree("Sales Person", f"{PREFIX} Fayyaz", group)
 		cls.tariq = make_tree("Sales Person", f"{PREFIX} Tariq", group)
 
+		make_city("Hyderabad")
 		cls.latifabad = frappe.get_doc({"doctype": "Area", "area_name": f"{PREFIX} Latifabad", "city": "Hyderabad"}).insert().name
 		cls.qasimabad = frappe.get_doc({"doctype": "Area", "area_name": f"{PREFIX} Qasimabad", "city": "Hyderabad"}).insert().name
 
@@ -503,6 +505,7 @@ def make_customer(name, territory, customer_group, city, area=None):
 		{"doctype": "Customer", "customer_name": name, "customer_group": customer_group, "territory": territory}
 	).insert().name
 	if city:
+		make_city(city)
 		address = frappe.get_doc(
 			{
 				"doctype": "Address",

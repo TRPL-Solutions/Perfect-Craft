@@ -1,15 +1,17 @@
 // Copyright (c) 2026, TRPL Solutions and contributors
 // For license information, please see license.txt
 
-// City-wise Targets: the City options are the cities of the selected Region's customers (server:
-// get_region_cities); Target Cartons is the total of the rows. Duplicate cities and targets of
-// zero or less are stopped here and again on the server.
+// City-wise Targets: City links to the City master; its dropdown lists the cities of the selected
+// Region's customers (server: get_region_cities); Target Cartons is the total of the rows.
+// Duplicate cities and targets of zero or less are stopped here and again on the server.
 
 const PC_MST_METHOD = "pc_production.pc_production.doctype.monthly_sales_target.monthly_sales_target";
 
 frappe.ui.form.on("Monthly Sales Target", {
 	setup(frm) {
 		frm.set_query("sales_person", () => ({ filters: { is_group: 0, enabled: 1 } }));
+		// Only the Region's cities (loaded by pc_mst_load_cities); none until they are loaded.
+		frm.set_query("city", "cities", () => ({ filters: { name: ["in", frm.__pc_mst_cities || [""]] } }));
 	},
 
 	onload(frm) {
@@ -77,8 +79,7 @@ function pc_mst_set_total(frm) {
 function pc_mst_load_cities(frm, region_changed) {
 	frappe.call({ method: `${PC_MST_METHOD}.get_region_cities`, args: { territory: frm.doc.territory || null } }).then((r) => {
 		const cities = r.message || [];
-		frm.fields_dict.cities.grid.update_docfield_property("city", "options", cities);
-		frm.__pc_mst_cities = cities;
+		frm.__pc_mst_cities = cities.length ? cities : [""];
 		if (!region_changed) return;
 		const valid = new Set(cities.map((c) => c.toLowerCase()));
 		const outside = (frm.doc.cities || []).filter((row) => row.city && !valid.has(row.city.trim().toLowerCase()));

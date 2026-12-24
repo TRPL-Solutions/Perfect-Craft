@@ -14,7 +14,7 @@
 //            on all records. Empty = all records. On a master: "Advanced Search" and "Create a
 //            new" (pc_sf_enhance_multi). Options follow the user's read permissions.
 // Single     pc_sf_link: a native Link on the master (open, Advanced Search, Create a new) for
-//            filters that take one value; pc_sf_single (Autocomplete) where there is no master (City).
+//            filters that take one value (e.g. the Sales Report's City and Area).
 // Depends    Region -> City -> Customer / Area, Brand / Sub-Category -> SKU: a child lists only options
 //            valid for its parents, and selections that a parent change makes invalid are removed
 //            (with a message) before the report runs again.
@@ -150,7 +150,7 @@ function pc_sf_multi(fieldname, label, doctype) {
 // Select dialog over the same options) as full-width rows with their icons, then the "Select All"
 // / "Clear All" footer. The records scroll on their own, so the actions stay in view. Added when
 // the dropdown first opens or by pc_sf_dropdowns (the MultiSelectList control has no hook for
-// them). City has no master: no actions. The search text is cleared when the dropdown closes, so
+// them). The search text is cleared when the dropdown closes, so
 // it reopens on every option. Arrow keys move from the records onto the actions, Enter runs one.
 function pc_sf_enhance_multi(fieldname) {
 	const report = frappe.query_report;
@@ -363,32 +363,10 @@ function pc_sf_create_new(report, fieldname) {
 	);
 }
 
-// Single-select counterpart of pc_sf_multi, for reports whose server takes one value (e.g. the
-// Sales Report's City and Area): an Autocomplete that lists the options on focus, searches on
-// the server as the user types, narrows by the parent filters and prunes its children.
-// Autocomplete shows an option's label and description, not its value: description=1 makes the
-// server send {value, label: value, description: e.g. "A/C Code · name"}.
-function pc_sf_single(fieldname, label, doctype, extra) {
-	return Object.assign(
-		{
-			fieldname,
-			label,
-			fieldtype: "Autocomplete",
-			pc_doctype: doctype,
-			get_query: () => ({
-				query: pc_sf_option_method(),
-				params: { doctype, description: 1, ...pc_sf_parent_args(fieldname) },
-			}),
-			on_change: (report) => pc_sf_on_change(report || frappe.query_report, fieldname),
-		},
-		extra || {}
-	);
-}
-
 // Native Link filter on a master (Customer, Region, Area, Sales Person, ...): the standard
 // dropdown with the record's open arrow, "Advanced Search" and "Create a new" (only for users
 // who may create it). Options from report_utils.get_link_filter_options, narrowed by the parent
-// filters like pc_sf_single; Frappe validates the chosen value through the same query.
+// filters; Frappe validates the chosen value through the same query.
 // extra: more df properties; extra.link_filters: fn -> more query filters (e.g. company).
 function pc_sf_link(fieldname, label, doctype, extra) {
 	extra = extra || {};
