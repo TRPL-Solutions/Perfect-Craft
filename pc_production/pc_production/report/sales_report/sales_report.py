@@ -40,6 +40,16 @@ def validate_filters(filters):
 	filters.sales_basis = filters.sales_basis or "Net Sales"
 	# The desk drops falsy filter values, so the UI sends "Yes"/"No"; 0 is accepted for API callers.
 	filters.include_returns = 0 if filters.get("include_returns") in ("No", 0, "0", False) else 1
+	# Brand: a multi-select (list, or JSON / a plain string from the API); empty = every brand.
+	filters.brand = get_brand_list(filters.get("brand"))
+
+
+def get_brand_list(value):
+	if not value:
+		return []
+	if isinstance(value, str):
+		value = frappe.parse_json(value) if value.lstrip().startswith("[") else [value]
+	return [v for v in value if v]
 
 
 # ============================================================
@@ -71,6 +81,10 @@ def get_invoice_items(filters):
 		values["territories"] = get_descendants("Territory", filters.territory)
 		conditions.append("cust.territory in %(territories)s")
 
+	if filters.get("brand"):
+		values["brands"] = filters.brand
+		conditions.append("item.brand in %(brands)s")
+
 	if filters.sales_basis == GRAND_TOTAL_BASIS:
 		# Invoice grand total (with taxes) spread over its lines by net amount; equal
 		# shares when the net total is zero.
@@ -92,10 +106,12 @@ def get_invoice_items(filters):
 			si.name as invoice, si.posting_date, si.posting_time, si.customer,
 			coalesce(nullif(cust.customer_name, ''), si.customer_name, si.customer) as customer_name,
 			cust.territory, cust.customer_primary_address,
-			sii.idx, sii.item_code, sii.item_name, sii.qty,
+			sii.idx, sii.item_code, sii.item_name, sii.qty, sii.stock_qty,
+			nullif(item.brand, '') as brand, nullif(item.custom_sku, '') as sku,
 			{rate_field} as rate, {amount_field} as amount
 		from `tabSales Invoice` si
 		inner join `tabSales Invoice Item` sii on sii.parent = si.name and sii.parenttype = 'Sales Invoice'
+		left join `tabItem` item on item.name = sii.item_code
 		left join `tabCustomer` cust on cust.name = si.customer
 		where {" and ".join(conditions)}
 		order by si.posting_date, si.posting_time, si.name, sii.idx
@@ -237,11 +253,13 @@ def get_detail_columns(currency):
 
 
 def get_detail_data(items, filters, currency):
+	set_print_quantities(items)
 	invoices = {}
 	for row in items:
 		factor = sum(f for _sp, f in row.shares)
 		row.qty = flt(row.qty) * factor
 		row.amount = flt(row.amount) * factor
+		row.print_qty = row.print_qty * factor
 
 		invoice = invoices.setdefault(row.invoice, frappe._dict(rows=[], qty=0, amount=0, first=row))
 		invoice.rows.append(row)
@@ -269,6 +287,10 @@ def get_detail_data(items, filters, currency):
 				"rate": row.rate,
 				"amount": row.amount,
 				"currency": currency,
+				# Print only (brand x size grid, sales_report.html); not shown as columns.
+				"print_brand": row.brand_key,
+				"print_sku": row.sku_key,
+				"print_qty": row.print_qty,
 			}
 			if i == 0:
 				line.update(
@@ -308,10 +330,63 @@ def get_detail_data(items, filters, currency):
 				"amount": total_amount,
 				"currency": currency,
 				"bold": 1,
+				# Print only: the brand groups and their sizes, in Sort Order.
+				"print_layout": get_print_layout(items),
 			}
 		)
 
 	return data
+
+
+# ============================================================
+# PRINT: BRAND x SIZE GRID (Detail)
+# ============================================================
+
+NO_BRAND = "(No Brand)"
+NO_SKU = "(No Size)"
+
+
+def set_print_quantities(items):
+	"""row.print_qty: the line in cartons (stock qty / the item's Carton conversion, as in the
+	brand / SKU reports), else in stock units when the item has no Carton UOM; row.brand_key /
+	row.sku_key: its brand and size (SKU), NO_BRAND / NO_SKU when missing."""
+	# Imported here: these modules import this one.
+	from pc_production.pc_production.report.sales_person_target_achievement.sales_person_target_achievement import (
+		get_carton_factors,
+	)
+
+	factors = get_carton_factors({row.item_code for row in items if row.item_code})
+	for row in items:
+		factor = factors.get(row.item_code)
+		stock_qty = flt(row.stock_qty) if row.stock_qty is not None else flt(row.qty)
+		row.print_qty = stock_qty / factor if factor else stock_qty
+		row.brand_key = row.brand or NO_BRAND
+		row.sku_key = row.sku or NO_SKU
+
+
+def get_print_layout(items):
+	"""[{brand, label, skus: [{sku, label}]}]: the brands sold (after the Brand filter) by Brand
+	Sort Order, each with the sizes it sold by SKU Sort Order; missing brand / size last."""
+	from pc_production.pc_production.report_utils import get_ordered_brands, get_sku_order
+
+	brand_order = {d.name: idx for idx, d in enumerate(get_ordered_brands())}
+	sku_order = get_sku_order()
+
+	sold = defaultdict(set)
+	for row in items:
+		sold[row.brand_key].add(row.sku_key)
+
+	def key(order, missing):
+		return lambda name: (name == missing, order.get(name, len(order)), name.lower())
+
+	return [
+		{
+			"brand": brand,
+			"label": brand,
+			"skus": [{"sku": sku, "label": sku} for sku in sorted(sold[brand], key=key(sku_order, NO_SKU))],
+		}
+		for brand in sorted(sold, key=key(brand_order, NO_BRAND))
+	]
 
 
 def format_sales_persons(shares):

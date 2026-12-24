@@ -69,6 +69,9 @@ frappe.query_reports["Sales Report"] = {
 		// (Address.custom_area). Both narrow to the selected Region (Area also to the City).
 		pc_sf_link("city", __("City"), "City"),
 		pc_sf_link("area", __("Area"), "Area"),
+		// Brand: multi-select on the Brand master (Select All / Clear All); none ticked = every
+		// brand. Filters the invoice lines and the brand columns of the Detail print.
+		pc_sf_multi("brand", __("Brand"), "Brand"),
 		{
 			fieldname: "sales_person",
 			label: __("Sales Man"),
@@ -161,12 +164,17 @@ frappe.query_reports["Sales Report"] = {
 		pc_sales_report_set_title("customer", "customer_title", "Customer", "customer_name", false);
 
 		// Print / PDF through the shared print engine (public/js/pc_report_print.bundle.js).
-		// Summary has 8 columns and fits Portrait; Detail has 10 with item descriptions: Landscape.
+		// Summary has 8 columns and fits Portrait. Detail prints the daily sales sheet (a row per
+		// invoice, quantities per brand and size, sales_report.html): Landscape, with S.No to City
+		// repeated when the brands need more than one page width.
 		const is_detail = (ctx) => ctx.filters.report_type === "Detail";
 		pc_report_print.setup(report, {
 			title: (ctx) =>
-				is_detail(ctx) ? __("Sale Invoice Report (Detail)") : __("Sales Report"),
+				is_detail(ctx)
+					? pc_sales_report_print_title(ctx.filters.from_date, ctx.filters.to_date)
+					: __("Sales Report"),
 			orientation: (ctx) => (is_detail(ctx) ? "Landscape" : "Portrait"),
+			key_columns: 6,
 			font_size: 8,
 			subtitle: (ctx) =>
 				[
@@ -181,6 +189,7 @@ frappe.query_reports["Sales Report"] = {
 				["territory", "Region"],
 				["city", "City"],
 				["area", "Area"],
+				["brand", "Brand"],
 				["sales_person", "Sales Man"],
 				["customer", "A/c. Code"],
 				["customer_title", "Account Title"],
@@ -188,6 +197,24 @@ frappe.query_reports["Sales Report"] = {
 		});
 	},
 };
+
+// "DAILY SALES REPORT - NOVEMBER 2024" for dates within one month; across months
+// "... - NOVEMBER - DECEMBER 2024" or "... - DECEMBER 2024 - JANUARY 2025"; one day "... - 2-DEC-2024".
+function pc_sales_report_print_title(from_date, to_date) {
+	const from = moment(from_date);
+	const to = moment(to_date || from_date);
+	let period;
+	if (from.isSame(to, "day")) {
+		period = from.format("D-MMM-YYYY");
+	} else if (from.isSame(to, "month")) {
+		period = from.format("MMMM YYYY");
+	} else if (from.isSame(to, "year")) {
+		period = `${from.format("MMMM")} - ${to.format("MMMM YYYY")}`;
+	} else {
+		period = `${from.format("MMMM YYYY")} - ${to.format("MMMM YYYY")}`;
+	}
+	return `${__("Daily Sales Report")} - ${period}`.toUpperCase();
+}
 
 function pc_sales_report_set_title(source, target, doctype, title_field, refresh = true) {
 	const report = frappe.query_report;

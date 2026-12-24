@@ -98,6 +98,7 @@ class TestSalesReport(FrappeTestCase):
 		item_group = frappe.db.get_value("Item Group", {"is_group": 0}, "name")
 		cls.item_a = make_item(f"{PREFIX}-ITEM-A", "PB Welding Electrode 10#", item_group, cls.company, cls.cost_center)
 		cls.item_b = make_item(f"{PREFIX}-ITEM-B", "PB Welding Electrode 12#", item_group, cls.company, cls.cost_center)
+		cls.make_brands_and_sizes(item_group)
 
 		customer_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name")
 		cls.cust_a = make_customer(f"{PREFIX} Abid Engineering", cls.south, customer_group)
@@ -113,6 +114,29 @@ class TestSalesReport(FrappeTestCase):
 		make_address(cls.cust_b, "Lahore", "Gulberg", is_primary=1)
 		frappe.db.set_value("Customer", cls.cust_b, "customer_primary_address", None)
 		# Customer C: no territory, no address -> N/A geography.
+
+	@classmethod
+	def make_brands_and_sizes(cls, item_group):
+		"""Item A: brand "SR-TEST Bridge", size 10#, sold in Nos (no Carton UOM). Item B: brand
+		"SR-TEST King", size 12#, Carton = 5 Nos. King sorts before Bridge (Brand Sort Order)."""
+		cls.brand_bridge = make_brand(f"{PREFIX} Bridge", sort_order=9002)
+		cls.brand_king = make_brand(f"{PREFIX} King", sort_order=9001)
+		cls.size_10 = frappe.get_doc(
+			{"doctype": "SKU", "sku_name": f"{PREFIX} 10#", "item_group": item_group, "sort_order": 9001}
+		).insert().name
+		cls.size_12 = frappe.get_doc(
+			{"doctype": "SKU", "sku_name": f"{PREFIX} 12#", "item_group": item_group, "sort_order": 9002}
+		).insert().name
+		if not frappe.db.exists("UOM", "Carton"):
+			frappe.get_doc({"doctype": "UOM", "uom_name": "Carton", "must_be_whole_number": 0}).insert()
+
+		item = frappe.get_doc("Item", cls.item_a)
+		item.update({"brand": cls.brand_bridge, "custom_sku": cls.size_10})
+		item.save()
+		item = frappe.get_doc("Item", cls.item_b)
+		item.update({"brand": cls.brand_king, "custom_sku": cls.size_12})
+		item.append("uoms", {"uom": "Carton", "conversion_factor": 5})
+		item.save()
 
 	@classmethod
 	def make_invoices(cls):
@@ -567,6 +591,93 @@ class TestSalesReport(FrappeTestCase):
 		self.assertEqual(len(detail), count * (items_per_invoice + 1) + 1)
 		self.assertLess(elapsed, 10)
 		print(f"\nLarge dataset: {count} invoices / {count * items_per_invoice} items, summary+detail in {elapsed:.2f}s")
+
+	# ------------------------------------------------------------
+	# brand filter and the Detail print sheet (brand x size quantities)
+	# ------------------------------------------------------------
+
+	def test_brand_filter_single(self):
+		# Item A (Bridge): inv1 10, inv2 20, return -2.
+		detail = self.run_report(report_type="Detail", brand=[self.brand_bridge])
+		self.assertEqual({r["item_code"] for r in detail if r["row_type"] == "item"}, {self.item_a})
+		self.assertEqual(self.grand(detail)[0], 28)
+		self.assertEqual(self.assert_reconciles(brand=[self.brand_bridge])[0], 28)
+
+	def test_brand_filter_multiple_equals_all(self):
+		every = self.assert_reconciles()
+		both = self.assert_reconciles(brand=[self.brand_bridge, self.brand_king])
+		self.assertEqual(both, every)
+		# API callers: a JSON list or one plain name.
+		self.assertEqual(self.grand(self.run_report(report_type="Summary", brand=json.dumps([self.brand_king])))[0], 6)
+		self.assertEqual(self.grand(self.run_report(report_type="Summary", brand=self.brand_king))[0], 6)
+		self.assertEqual(self.run_report(report_type="Detail", brand=[f"{PREFIX} No Such Brand"]), [])
+
+	def test_brand_filter_combines_with_other_filters(self):
+		data = self.run_report(report_type="Detail", brand=[self.brand_bridge], customer=self.cust_b)
+		self.assertEqual({r["invoice_ref"] for r in data if r["row_type"] == "item"}, {self.inv2})
+		self.assertEqual(self.grand(data)[0], 20)
+
+	def test_screen_columns_unchanged(self):
+		columns = execute({"company": self.company, "from_date": FROM_DATE, "to_date": TO_DATE, "report_type": "Detail"})[0]
+		self.assertEqual(
+			[c["fieldname"] for c in columns],
+			["posting_date", "invoice", "customer_name", "sales_person", "region", "city", "item_name", "qty", "rate", "amount"],
+		)
+
+	def test_print_layout_brands_and_sizes(self):
+		data = self.run_report(report_type="Detail")
+		layout = data[-1]["print_layout"]
+		self.assertEqual(
+			layout,
+			[
+				{"brand": self.brand_king, "label": self.brand_king, "skus": [{"sku": self.size_12, "label": self.size_12}]},
+				{"brand": self.brand_bridge, "label": self.brand_bridge, "skus": [{"sku": self.size_10, "label": self.size_10}]},
+			],
+		)
+		single = self.run_report(report_type="Detail", brand=[self.brand_king])
+		self.assertEqual([g["brand"] for g in single[-1]["print_layout"]], [self.brand_king])
+
+	def test_print_quantities_in_cartons(self):
+		data = self.run_report(report_type="Detail")
+		qty = {}
+		for r in data:
+			if r["row_type"] == "item":
+				key = (r["invoice_ref"], r["print_brand"], r["print_sku"])
+				qty[key] = round(qty.get(key, 0) + r["print_qty"], 4)
+		self.assertEqual(
+			qty,
+			{
+				# Item B: Carton = 5 Nos. Item A: no Carton UOM, in Nos.
+				(self.inv1, self.brand_bridge, self.size_10): 10,
+				(self.inv1, self.brand_king, self.size_12): 1,
+				(self.inv2, self.brand_bridge, self.size_10): 20,
+				(self.inv3, self.brand_king, self.size_12): 0.2,
+				(self.ret1, self.brand_bridge, self.size_10): -2,
+			},
+		)
+		# Screen quantities stay in the invoice UOM.
+		self.assertEqual(self.grand(data)[0], 34)
+
+	def test_print_quantities_follow_sales_person_share(self):
+		data = self.run_report(report_type="Detail", sales_person=self.faisal)
+		rows = [r for r in data if r["row_type"] == "item"]
+		self.assertEqual([(r["invoice_ref"], round(r["print_qty"], 4)) for r in rows], [(self.inv2, 8)])
+
+	def test_missing_brand_and_size_printed_last(self):
+		frappe.db.set_value("Item", self.item_a, {"brand": None, "custom_sku": None})
+		try:
+			layout = self.run_report(report_type="Detail")[-1]["print_layout"]
+		finally:
+			frappe.db.set_value("Item", self.item_a, {"brand": self.brand_bridge, "custom_sku": self.size_10})
+		self.assertEqual([g["brand"] for g in layout], [self.brand_king, "(No Brand)"])
+		self.assertEqual(layout[-1]["skus"], [{"sku": "(No Size)", "label": "(No Size)"}])
+
+
+def make_brand(name, sort_order):
+	brand = frappe.get_doc({"doctype": "Brand", "brand": name})
+	if brand.meta.has_field("custom_sort_order"):
+		brand.custom_sort_order = sort_order
+	return brand.insert().name
 
 
 def make_tree(doctype, name, parent, is_group=0):

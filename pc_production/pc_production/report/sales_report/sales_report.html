@@ -1,9 +1,13 @@
 {%
 	/* Print table, rendered by the shared print engine (public/js/pc_report_print.bundle.js), which adds
 	   the page header (title, period, filters, basis) and footer, sizes the columns and pages the rows.
-	   Detail: per invoice a heading row (date, number, customer, sales man, region, city, area), its
-	   item lines and the invoice total; then the grand total. Summary: per sales man a heading, one row
-	   per customer and the sales man's total; then the grand total. */
+	   Detail: the daily sales sheet, one row per invoice (S.No, date, party, sales man, region, city)
+	   with its quantity per brand and size (cartons, print_qty of the item rows) under a two row
+	   header: the brands sold (Brand filter applied) and under each the sizes it sold, in Brand / SKU
+	   Sort Order (print_layout of the grand total row); then the totals. Negative quantities (returns)
+	   in brackets, empty cells blank. The screen columns are not used.
+	   Summary: per sales man a heading, one row per customer and the sales man's total; then the
+	   grand total. */
 	var rows = data || [];
 	var cols = columns || [];
 	var is_detail = filters.report_type === "Detail";
@@ -13,9 +17,7 @@
 		v = flt(v);
 		return pp.num(v, Math.abs(v - Math.round(v)) < 0.005 ? 0 : 2);
 	};
-	var widths = is_detail
-		? { posting_date: 7, invoice: 10, customer_name: 17, sales_person: 9, region: 9, city: 8, item_name: 18, qty: 6, rate: 7, amount: 9 }
-		: { sno: 5, customer_name: 27, region: 13, city: 12, area: 12, qty: 9, amount: 13, percentage: 9 };
+	var widths = { sno: 5, customer_name: 27, region: 13, city: 12, area: 12, qty: 9, amount: 13, percentage: 9 };
 	var cls = function (c) { return c.fieldname === "sno" ? "pp-num" : (pp.is_num(c) ? "pp-num" : ""); };
 	var lead = 0;
 	while (lead < cols.length && !pp.is_num(cols[lead])) { lead += 1; }
@@ -24,16 +26,128 @@
 		if (c.fieldname === "rate") { return ""; }
 		return num(r[c.fieldname]);
 	};
-	var at = function (fieldname) {
-		for (var i = 0; i < cols.length; i++) { if (cols[i].fieldname === fieldname) { return i; } }
-		return -1;
+
+	/* ---- Detail: brand x size sheet ---- */
+	var SEP = "\u0001";
+	var qty = function (v) {
+		v = flt(v);
+		if (Math.abs(v) < 0.005) { return ""; }
+		var text = pp.num(Math.abs(v), Math.abs(v - Math.round(v)) < 0.005 ? 0 : 2);
+		return v < 0 ? "(" + text + ")" : text;
 	};
-	var item_col = at("item_name");
+	var invoices = [];
+	var by_ref = {};
+	var layout = null;
+	if (is_detail) {
+		for (var n = 0; n < rows.length; n++) {
+			var row = rows[n];
+			if (row.print_layout) { layout = row.print_layout; }
+			if (row.row_type !== "item") { continue; }
+			var ref = row.invoice_ref || row.invoice;
+			var inv = by_ref[ref];
+			if (!inv) {
+				inv = by_ref[ref] = { q: {} };
+				invoices.push(inv);
+			}
+			if (row.invoice) {
+				inv.date = row.posting_date;
+				inv.party = row.customer_name;
+				inv.salesman = row.sales_person;
+				inv.region = row.region;
+				inv.city = row.city;
+			}
+			var k = (row.print_brand || "") + SEP + (row.print_sku || "");
+			inv.q[k] = (inv.q[k] || 0) + flt(row.print_qty);
+		}
+		if (!layout) {
+			/* Grand total row filtered out on screen: the brands / sizes in the order they come. */
+			layout = [];
+			var seen = {};
+			for (var m = 0; m < invoices.length; m++) {
+				for (var key in invoices[m].q) {
+					if (seen[key]) { continue; }
+					seen[key] = 1;
+					var bs = key.split(SEP);
+					var group = null;
+					for (var g = 0; g < layout.length; g++) { if (layout[g].brand === bs[0]) { group = layout[g]; } }
+					if (!group) { group = { brand: bs[0], label: bs[0], skus: [] }; layout.push(group); }
+					group.skus.push({ sku: bs[1], label: bs[1] });
+				}
+			}
+		}
+	}
+	var grid_cols = [
+		{ fieldname: "sno", label: "S.No" },
+		{ fieldname: "posting_date", label: "Date" },
+		{ fieldname: "party", label: "Party Name" },
+		{ fieldname: "salesman", label: "Salesman Name" },
+		{ fieldname: "region", label: "Region" },
+		{ fieldname: "city", label: "City" }
+	];
+	var LEAD = grid_cols.length;
+	var qty_cols = [];
+	if (is_detail) {
+		for (var b = 0; b < layout.length; b++) {
+			for (var z = 0; z < layout[b].skus.length; z++) {
+				qty_cols.push({
+					fieldname: "q_" + qty_cols.length,
+					fieldtype: "Float",
+					label: layout[b].skus[z].label,
+					group_label: layout[b].label,
+					sub_label: layout[b].skus[z].label,
+					key: layout[b].brand + SEP + layout[b].skus[z].sku,
+					brand_start: z === 0
+				});
+			}
+		}
+	}
+	var all_cols = grid_cols.concat(qty_cols);
+	/* Preferred proportions: the party .. city text gets the spare width (one line per invoice);
+	   the size columns take what their figures and headers need (weight 2 each). */
+	var grid_widths = { sno: 4, posting_date: 7, party: 20, salesman: 12, region: 11, city: 8 };
+	var totals = {};
+	var date_fmt = function (d) { return d ? moment(d).format("D-MMM-YYYY") : ""; };
 %}
 <style>
-	.pp-table tr.pp-sr-invoice td { padding-top: 4px; border-top: 1px solid #bdbdbd; }
-	.pp-table td.pp-sr-area { font-style: italic; color: #333; }
+	.pp-table.pp-sr-grid thead tr.pp-head-top th.pp-c { text-transform: uppercase; }
+	.pp-table.pp-sr-grid thead th { text-align: center; vertical-align: middle; }
+	.pp-table.pp-sr-grid td { border-right: 1px solid #8c8c8c; border-bottom: 1px solid #8c8c8c; vertical-align: middle; }
+	.pp-table.pp-sr-grid td:first-child { border-left: 1.5px solid #000; }
+	.pp-table.pp-sr-grid td:last-child { border-right: 1.5px solid #000; }
+	.pp-table.pp-sr-grid td.pp-sr-brand { border-left: 1px solid #000; }
+	.pp-table.pp-sr-grid td.pp-c { text-align: center; }
+	.pp-table.pp-sr-grid td.pp-num { text-align: center; }
+	.pp-table.pp-sr-grid tr.pp-sr-total td { font-weight: bold; background: #f2f2f2; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; }
+	.pp-table.pp-sr-grid tr.pp-empty td { border: 1px dotted #8c8c8c; }
 </style>
+{% if (is_detail) { %}
+<table class="pp-table pp-sr-grid">
+	{{ pp.colgroup(all_cols, grid_widths, 2) }}
+	{{ pp.thead(all_cols, { cls: function () { return "pp-c"; }, sub_cls: "pp-c" }) }}
+	<tbody>
+	{% if (!invoices.length) { %}
+		<tr class="pp-empty"><td colspan="{{ all_cols.length }}">No sales found for the selected filters</td></tr>
+	{% } %}
+	{% for (var i = 0; i < invoices.length; i++) { var v = invoices[i]; %}
+		<tr>
+			<td class="pp-c">{{ i + 1 }}</td>
+			<td class="pp-c">{{ pp.esc(date_fmt(v.date)) }}</td>
+			<td>{{ pp.esc(v.party) }}</td>
+			<td>{{ pp.esc(v.salesman) }}</td>
+			<td>{{ pp.esc(v.region) }}</td>
+			<td>{{ pp.esc(v.city) }}</td>
+			{% for (var a = 0; a < qty_cols.length; a++) { var qc = qty_cols[a]; var value = v.q[qc.key] || 0; totals[qc.key] = (totals[qc.key] || 0) + value; %}<td class="pp-num{{ qc.brand_start ? ' pp-sr-brand' : '' }}">{{ qty(value) }}</td>{% } %}
+		</tr>
+	{% } %}
+	{% if (invoices.length && qty_cols.length) { %}
+		<tr class="pp-sr-total pp-keep-prev">
+			<td class="pp-label" colspan="{{ LEAD }}">Total</td>
+			{% for (var t = 0; t < qty_cols.length; t++) { %}<td class="pp-num{{ qty_cols[t].brand_start ? ' pp-sr-brand' : '' }}">{{ qty(totals[qty_cols[t].key]) }}</td>{% } %}
+		</tr>
+	{% } %}
+	</tbody>
+</table>
+{% } else { %}
 <table class="pp-table">
 	{{ pp.colgroup(cols, widths) }}
 	<thead>
@@ -44,36 +158,19 @@
 		<tr class="pp-empty"><td colspan="{{ span }}">No sales found for the selected filters</td></tr>
 	{% } %}
 	{% for (var i = 0; i < rows.length; i++) { var r = rows[i]; %}
-		{% if (is_detail) { %}
-			{% if (r.row_type === "item" && r.invoice) { %}
-			<tr class="pp-sr-invoice pp-keep-next">{% for (var a = 0; a < cols.length; a++) { var c = cols[a]; %}<td class="{{ a === item_col ? 'pp-sr-area' : cls(c) }}">{{
-				a === item_col ? pp.esc(r.area) : (pp.is_num(c) ? "" : (c.fieldtype === "Date" ? pp.esc(frappe.datetime.str_to_user(r[c.fieldname])) : pp.esc(r[c.fieldname])))
-			}}</td>{% } %}</tr>
-			{% } %}
-			{% if (r.row_type === "item") { %}
-			<tr class="pp-line">{% for (var b = 0; b < cols.length; b++) { var d = cols[b]; %}<td class="{{ cls(d) }}">{{
-				b === item_col ? pp.esc(r.item_name) : (pp.is_num(d) ? num(r[d.fieldname]) : "")
-			}}</td>{% } %}</tr>
-			{% } else if (r.row_type === "invoice_total" || r.row_type === "grand_total") { %}
-			<tr class="{{ r.row_type === 'grand_total' ? 'pp-grand' : 'pp-subtotal' }} pp-keep-prev">
-				{% if (lead) { %}<td class="pp-label" colspan="{{ lead }}">{{ r.row_type === "grand_total" ? "Grand Total:" : "Invoice Total:" }}</td>{% } %}
-				{% for (var x = lead; x < cols.length; x++) { %}<td class="pp-num">{{ figure(r, cols[x]) }}</td>{% } %}
-			</tr>
-			{% } %}
-		{% } else { %}
-			{% if (r.row_type === "sales_person") { %}
-			<tr class="pp-group pp-keep-next"><td colspan="{{ span }}">{{ pp.esc(r.customer_name) }}</td></tr>
-			{% } else if (r.row_type === "customer") { %}
-			<tr class="pp-line">{% for (var j = 0; j < cols.length; j++) { var e = cols[j]; %}<td class="{{ cls(e) }}">{{
-				e.fieldtype === "Percent" ? pp.pct(r[e.fieldname]) : (pp.is_num(e) ? num(r[e.fieldname]) : pp.esc(r[e.fieldname]))
-			}}</td>{% } %}</tr>
-			{% } else if (r.row_type === "sales_person_total" || r.row_type === "grand_total") { %}
-			<tr class="{{ r.row_type === 'grand_total' ? 'pp-grand' : 'pp-subtotal' }} pp-keep-prev">
-				{% if (lead) { %}<td class="pp-label" colspan="{{ lead }}">{{ r.row_type === "grand_total" ? "Grand Total:" : pp.esc(r.customer_name) }}</td>{% } %}
-				{% for (var y = lead; y < cols.length; y++) { %}<td class="pp-num">{{ figure(r, cols[y]) }}</td>{% } %}
-			</tr>
-			{% } %}
+		{% if (r.row_type === "sales_person") { %}
+		<tr class="pp-group pp-keep-next"><td colspan="{{ span }}">{{ pp.esc(r.customer_name) }}</td></tr>
+		{% } else if (r.row_type === "customer") { %}
+		<tr class="pp-line">{% for (var j = 0; j < cols.length; j++) { var e = cols[j]; %}<td class="{{ cls(e) }}">{{
+			e.fieldtype === "Percent" ? pp.pct(r[e.fieldname]) : (pp.is_num(e) ? num(r[e.fieldname]) : pp.esc(r[e.fieldname]))
+		}}</td>{% } %}</tr>
+		{% } else if (r.row_type === "sales_person_total" || r.row_type === "grand_total") { %}
+		<tr class="{{ r.row_type === 'grand_total' ? 'pp-grand' : 'pp-subtotal' }} pp-keep-prev">
+			{% if (lead) { %}<td class="pp-label" colspan="{{ lead }}">{{ r.row_type === "grand_total" ? "Grand Total:" : pp.esc(r.customer_name) }}</td>{% } %}
+			{% for (var y = lead; y < cols.length; y++) { %}<td class="pp-num">{{ figure(r, cols[y]) }}</td>{% } %}
+		</tr>
 		{% } %}
 	{% } %}
 	</tbody>
 </table>
+{% } %}
