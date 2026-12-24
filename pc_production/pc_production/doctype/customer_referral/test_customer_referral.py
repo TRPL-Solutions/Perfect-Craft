@@ -296,7 +296,7 @@ class TestCustomerReferral(FrappeTestCase):
 
 
 def get_test_company():
-	company = frappe.defaults.get_global_default("company") or frappe.db.get_value("Company", {}, "name")
+	company = frappe.db.get_single_value("Global Defaults", "default_company") or frappe.db.get_value("Company", {}, "name")
 	if not company:
 		raise AssertionError("Customer Referral tests need at least one Company on the test site.")
 	return company

@@ -32,7 +32,7 @@ class TestProductionStage(FrappeTestCase):
 		cls.addClassCleanup(lambda: frappe.db.before_commit._functions.clear())
 		frappe.set_user("Administrator")
 
-		cls.company = frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name")[0]
+		cls.company = frappe.db.get_single_value("Global Defaults", "default_company") or frappe.get_all("Company", pluck="name")[0]
 		cls.other_company = frappe.db.get_value("Company", {"name": ["!=", cls.company]})
 		parent_wh = frappe.db.get_value("Warehouse", {"company": cls.company, "is_group": 1})
 		parent_cc = frappe.db.get_value("Cost Center", {"company": cls.company, "is_group": 1})
@@ -275,7 +275,7 @@ class TestProductionStageManufacturing(FrappeTestCase):
 		frappe.db.before_commit.add(_block_commit)
 		cls.addClassCleanup(lambda: frappe.db.before_commit._functions.clear())
 		frappe.set_user("Administrator")
-		cls.company = frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name")[0]
+		cls.company = frappe.db.get_single_value("Global Defaults", "default_company") or frappe.get_all("Company", pluck="name")[0]
 		parent_wh = frappe.db.get_value("Warehouse", {"company": cls.company, "is_group": 1})
 		parent_cc = frappe.db.get_value("Cost Center", {"company": cls.company, "is_group": 1})
 

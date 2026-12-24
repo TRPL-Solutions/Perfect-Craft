@@ -34,7 +34,7 @@ class TestTransporterRate(FrappeTestCase):
 		cls.addClassCleanup(lambda: frappe.db.before_commit._functions.clear())
 		frappe.set_user("Administrator")
 
-		cls.company = frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name")[0]
+		cls.company = frappe.db.get_single_value("Global Defaults", "default_company") or frappe.get_all("Company", pluck="name")[0]
 		supplier_group = frappe.db.get_value("Supplier Group", {"is_group": 0}) or frappe.db.get_value("Supplier Group", {})
 
 		def supplier(name):
