@@ -165,8 +165,9 @@ frappe.query_reports["Sales Report"] = {
 
 		// Print / PDF through the shared print engine (public/js/pc_report_print.bundle.js).
 		// Summary has 8 columns and fits Portrait. Detail prints the daily sales sheet (a row per
-		// invoice, quantities per brand and size, sales_report.html): Landscape, with S.No to City
-		// repeated when the brands need more than one page width.
+		// invoice, quantities per brand and size, sales_report.html) from the server
+		// (get_print_sheet, fetched when the preview opens): Landscape, on A3 when the brands do not
+		// all fit side by side on A4.
 		const is_detail = (ctx) => ctx.filters.report_type === "Detail";
 		pc_report_print.setup(report, {
 			title: (ctx) =>
@@ -174,6 +175,14 @@ frappe.query_reports["Sales Report"] = {
 					? pc_sales_report_print_title(ctx.filters.from_date, ctx.filters.to_date)
 					: __("Sales Report"),
 			orientation: (ctx) => (is_detail(ctx) ? "Landscape" : "Portrait"),
+			page_sizes: ["A4", "A3"],
+			load: (ctx) =>
+				is_detail(ctx)
+					? frappe.xcall(
+							"pc_production.pc_production.report.sales_report.sales_report.get_print_sheet",
+							{ filters: ctx.filters }
+					  )
+					: null,
 			key_columns: 6,
 			font_size: 8,
 			subtitle: (ctx) =>

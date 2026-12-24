@@ -4,8 +4,8 @@
 """Server side of the shared report print engine (public/js/pc_report_print.bundle.js).
 
 get_print_header  Company name, fiscal year(s), location and logo for the page header.
-get_report_pdf    Renders the HTML built by the preview to an A4 PDF with wkhtmltopdf: margins and
-                  orientation from the preview, the page header (#header-html) on every page and a
+get_report_pdf    Renders the HTML built by the preview to an A4 (or A3) PDF with wkhtmltopdf: paper
+                  size, margins and orientation from the preview, the page header (#header-html) on every page and a
                   footer (#footer-html) with "Page X of Y".
 
 The preview and the PDF both use the bundled Liberation Sans (Arial metrics): the browser loads it
@@ -27,6 +27,7 @@ from frappe.utils.pdf import get_pdf
 from pc_production.pc_production.report.recovery_report.recovery_report import get_report_header
 
 ORIENTATIONS = ("Portrait", "Landscape")
+PAGE_SIZES = ("A4", "A3")  # the paper sizes of the preview (config.page_sizes)
 SIDE_MARGIN_MM = 9
 MARGIN_TOP_RANGE_MM = (10, 90)
 MARGIN_BOTTOM_RANGE_MM = (5, 30)
@@ -80,7 +81,13 @@ def get_company_logo(company):
 
 @frappe.whitelist(methods=["POST"])
 def get_report_pdf(
-	report_name, html, orientation="Portrait", margin_top=None, margin_bottom=None, filename=None
+	report_name,
+	html,
+	orientation="Portrait",
+	margin_top=None,
+	margin_bottom=None,
+	filename=None,
+	page_size="A4",
 ):
 	if (
 		not frappe.db.exists("Report", report_name)
@@ -90,12 +97,14 @@ def get_report_pdf(
 
 	if orientation not in ORIENTATIONS:
 		orientation = "Portrait"
+	if page_size not in PAGE_SIZES:
+		page_size = "A4"
 
 	make_access_log(report_name=report_name, file_type="PDF", method="PDF")
 
 	html, fonts_dir = add_font_faces(html)
 	options = {
-		"page-size": "A4",
+		"page-size": page_size,
 		"orientation": orientation,
 		"margin-top": f"{clamp(margin_top, MARGIN_TOP_RANGE_MM, 40)}mm",
 		"margin-bottom": f"{clamp(margin_bottom, MARGIN_BOTTOM_RANGE_MM, 12)}mm",

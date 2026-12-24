@@ -253,13 +253,11 @@ def get_detail_columns(currency):
 
 
 def get_detail_data(items, filters, currency):
-	set_print_quantities(items)
 	invoices = {}
 	for row in items:
 		factor = sum(f for _sp, f in row.shares)
 		row.qty = flt(row.qty) * factor
 		row.amount = flt(row.amount) * factor
-		row.print_qty = row.print_qty * factor
 
 		invoice = invoices.setdefault(row.invoice, frappe._dict(rows=[], qty=0, amount=0, first=row))
 		invoice.rows.append(row)
@@ -287,10 +285,6 @@ def get_detail_data(items, filters, currency):
 				"rate": row.rate,
 				"amount": row.amount,
 				"currency": currency,
-				# Print only (brand x size grid, sales_report.html); not shown as columns.
-				"print_brand": row.brand_key,
-				"print_sku": row.sku_key,
-				"print_qty": row.print_qty,
 			}
 			if i == 0:
 				line.update(
@@ -330,63 +324,10 @@ def get_detail_data(items, filters, currency):
 				"amount": total_amount,
 				"currency": currency,
 				"bold": 1,
-				# Print only: the brand groups and their sizes, in Sort Order.
-				"print_layout": get_print_layout(items),
 			}
 		)
 
 	return data
-
-
-# ============================================================
-# PRINT: BRAND x SIZE GRID (Detail)
-# ============================================================
-
-NO_BRAND = "(No Brand)"
-NO_SKU = "(No Size)"
-
-
-def set_print_quantities(items):
-	"""row.print_qty: the line in cartons (stock qty / the item's Carton conversion, as in the
-	brand / SKU reports), else in stock units when the item has no Carton UOM; row.brand_key /
-	row.sku_key: its brand and size (SKU), NO_BRAND / NO_SKU when missing."""
-	# Imported here: these modules import this one.
-	from pc_production.pc_production.report.sales_person_target_achievement.sales_person_target_achievement import (
-		get_carton_factors,
-	)
-
-	factors = get_carton_factors({row.item_code for row in items if row.item_code})
-	for row in items:
-		factor = factors.get(row.item_code)
-		stock_qty = flt(row.stock_qty) if row.stock_qty is not None else flt(row.qty)
-		row.print_qty = stock_qty / factor if factor else stock_qty
-		row.brand_key = row.brand or NO_BRAND
-		row.sku_key = row.sku or NO_SKU
-
-
-def get_print_layout(items):
-	"""[{brand, label, skus: [{sku, label}]}]: the brands sold (after the Brand filter) by Brand
-	Sort Order, each with the sizes it sold by SKU Sort Order; missing brand / size last."""
-	from pc_production.pc_production.report_utils import get_ordered_brands, get_sku_order
-
-	brand_order = {d.name: idx for idx, d in enumerate(get_ordered_brands())}
-	sku_order = get_sku_order()
-
-	sold = defaultdict(set)
-	for row in items:
-		sold[row.brand_key].add(row.sku_key)
-
-	def key(order, missing):
-		return lambda name: (name == missing, order.get(name, len(order)), name.lower())
-
-	return [
-		{
-			"brand": brand,
-			"label": brand,
-			"skus": [{"sku": sku, "label": sku} for sku in sorted(sold[brand], key=key(sku_order, NO_SKU))],
-		}
-		for brand in sorted(sold, key=key(brand_order, NO_BRAND))
-	]
 
 
 def format_sales_persons(shares):
@@ -526,3 +467,144 @@ def sort_records(records, filters, name_key, amount_key, date_key):
 	# Pre-sort by name so ties keep name order in either direction (sorted is stable).
 	records = sorted(records, key=name_key)
 	return sorted(records, key=key, reverse=filters.sort_order == "Descending")
+
+
+# ============================================================
+# PRINT: DAILY SALES SHEET (Detail print, sales_report.html)
+# ============================================================
+
+NO_BRAND = "(No Brand)"
+NO_SKU = "(No Size)"
+
+
+@frappe.whitelist()
+def get_print_sheet(filters):
+	"""Everything the Detail print needs, fetched by the print preview when it opens (config.load
+	in sales_report.js), so the PDF never depends on what the report rows happen to carry.
+
+	The invoices are the screen's (same filters, Sales Team shares and order). Returns:
+	layout   [{brand, label, skus: [{sku, label, key}]}]: the brands sold (Brand filter applied) by
+	         Brand Sort Order, each with the sizes (SKU) it sold by SKU Sort Order; a missing brand
+	         or size is printed as NO_BRAND / NO_SKU, last
+	rows     one per invoice: sno, invoice, posting_date, customer, customer_name, sales_person,
+	         region, city and qty {key: cartons}
+	totals   {key: cartons}
+	issues   [{label, values}]: items without a Brand, SKU or Carton UOM and invoices without a
+	         Region or City (printed under the table; nothing is left out)
+	invoice_count, line_count
+	"""
+	filters = frappe._dict(frappe.parse_json(filters) if isinstance(filters, str) else (filters or {}))
+	if not frappe.get_doc("Report", "Sales Report").is_permitted():
+		frappe.throw(_("Not permitted to print {0}").format(_("Sales Report")), frappe.PermissionError)
+
+	validate_filters(filters)
+	items = get_invoice_items(filters)
+	set_print_quantities(items)
+
+	invoices = {}
+	for row in items:
+		factor = sum(f for _sp, f in row.shares)
+		invoice = invoices.setdefault(row.invoice, frappe._dict(first=row, amount=0, qty={}))
+		invoice.amount += flt(row.amount) * factor
+		invoice.qty[row.print_key] = invoice.qty.get(row.print_key, 0) + row.print_qty * factor
+
+	ordered = sort_records(
+		list(invoices.values()),
+		filters,
+		name_key=lambda inv: (inv.first.customer_name or "").lower(),
+		amount_key=lambda inv: inv.amount,
+		date_key=lambda inv: (inv.first.posting_date, str(inv.first.posting_time), inv.first.invoice),
+	)
+
+	rows, totals = [], {}
+	for sno, invoice in enumerate(ordered, 1):
+		first = invoice.first
+		qty = {key: flt(value, 3) for key, value in invoice.qty.items() if flt(value, 3)}
+		for key, value in qty.items():
+			totals[key] = totals.get(key, 0) + value
+		rows.append(
+			{
+				"sno": sno,
+				"invoice": first.invoice,
+				"posting_date": first.posting_date,
+				"customer": first.customer,
+				"customer_name": first.customer_name,
+				"sales_person": format_sales_persons(first.shares),
+				"region": first.region,
+				"city": first.city,
+				"qty": qty,
+			}
+		)
+
+	return {
+		"layout": get_print_layout(items),
+		"rows": rows,
+		"totals": {key: flt(value, 3) for key, value in totals.items()},
+		"issues": get_print_issues(items),
+		"invoice_count": len(rows),
+		"line_count": len(items),
+	}
+
+
+def set_print_quantities(items):
+	"""row.print_qty: the line in cartons (stock qty / the item's Carton conversion, as in the
+	brand / SKU reports), in stock units when the item has no Carton UOM (row.no_carton);
+	row.brand_key / row.sku_key: its brand and size, NO_BRAND / NO_SKU when missing;
+	row.print_key: "brand||size"."""
+	# Imported here: that module imports this one.
+	from pc_production.pc_production.report.sales_person_target_achievement.sales_person_target_achievement import (
+		get_carton_factors,
+	)
+
+	factors = get_carton_factors({row.item_code for row in items if row.item_code})
+	for row in items:
+		factor = factors.get(row.item_code)
+		stock_qty = flt(row.stock_qty) if row.stock_qty is not None else flt(row.qty)
+		row.no_carton = not factor
+		row.print_qty = stock_qty / factor if factor else stock_qty
+		row.brand_key = row.brand or NO_BRAND
+		row.sku_key = row.sku or NO_SKU
+		row.print_key = f"{row.brand_key}||{row.sku_key}"
+
+
+def get_print_layout(items):
+	from pc_production.pc_production.report_utils import get_ordered_brands, get_sku_order
+
+	brand_order = {d.name: idx for idx, d in enumerate(get_ordered_brands())}
+	sku_order = get_sku_order()
+
+	sold = defaultdict(set)
+	for row in items:
+		sold[row.brand_key].add(row.sku_key)
+
+	def key(order, missing):
+		return lambda name: (name == missing, order.get(name, len(order)), name.lower())
+
+	return [
+		{
+			"brand": brand,
+			"label": brand,
+			"skus": [
+				{"sku": sku, "label": sku, "key": f"{brand}||{sku}"}
+				for sku in sorted(sold[brand], key=key(sku_order, NO_SKU))
+			],
+		}
+		for brand in sorted(sold, key=key(brand_order, NO_BRAND))
+	]
+
+
+def get_print_issues(items):
+	def codes(condition):
+		return sorted({row.item_code for row in items if condition(row)})
+
+	def invoices(field):
+		return sorted({row.invoice for row in items if not row.get(field) or row.get(field) == NOT_AVAILABLE})
+
+	checks = (
+		(_("Items without a Brand (printed under {0})").format(NO_BRAND), codes(lambda r: not r.brand)),
+		(_("Items without an SKU / size (printed under {0})").format(NO_SKU), codes(lambda r: not r.sku)),
+		(_("Items without a Carton UOM (quantities in stock units)"), codes(lambda r: r.no_carton)),
+		(_("Invoices whose customer has no Region"), invoices("region")),
+		(_("Invoices whose customer has no City"), invoices("city")),
+	)
+	return [{"label": label, "values": values} for label, values in checks if values]

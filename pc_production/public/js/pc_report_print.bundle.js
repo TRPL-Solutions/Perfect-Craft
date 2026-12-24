@@ -11,7 +11,8 @@
 // (colgroup, thead, tbody rows, optional blocks before / notes after it) with the shared classes
 // below; the engine adds the page header, page footer and theme, sizes the columns to their
 // content, picks the font and splits the rows into pages.
-// Template context: data, columns, filters, report, cfg (the config), pp (helpers).
+// Template context: data, columns, filters, report, cfg (the config), extra (config.load), pp
+// (helpers).
 //
 // Fitting (never hides or clips data):
 //   1. Column widths: every column gets at least the room its widest number / longest word needs;
@@ -35,6 +36,12 @@
 //   subtitle      string or fn(ctx), shown after the period (e.g. "Cartons")
 //   period        fn(filters, data) -> {from_date, to_date, label}; default: from_date / to_date
 //   filters       [[fieldname, label], ...] listed in the header when set
+//   page_sizes    paper sizes to try, in order (default ["A4"]): the first one on which the table
+//                 fits without column parts is used, else the last one (e.g. ["A4", "A3"]: A3 only
+//                 when the table is too wide for A4)
+//   load          async fn(ctx) -> data the template needs besides the report rows (e.g. a print
+//                 only layout fetched from the server when the preview opens); the template gets
+//                 it as `extra`. A failure stops the preview with its message (no blank print).
 //   print_filters fieldname of a Check filter: list the filters only when it is ticked
 //
 // Row classes for templates: pp-line (dotted line), pp-group (group heading), pp-band (coloured
@@ -51,7 +58,12 @@ frappe.provide("pc_report_print");
 (() => {
 	const MM = 96 / 25.4; // CSS px per mm
 	const PT = 96 / 72; // CSS px per pt
-	const SHEET = { Portrait: [210, 297], Landscape: [297, 210] }; // mm
+	const PAPER = { A4: [210, 297], A3: [297, 420] }; // mm, portrait
+	// [width, height] in mm of a sheet of that paper size in that orientation.
+	const sheet_mm = (size, orientation) => {
+		const [w, h] = PAPER[size] || PAPER.A4;
+		return orientation === "Landscape" ? [h, w] : [w, h];
+	};
 	const MARGIN = { top: 8, side: 9, gap: 3, bottom: 6, footer: 5 }; // mm, kept in sync with report_print.py
 	const MIN_FONT = 6.5; // pt, default readable floor
 	const PART_FONT_DROP = 1; // pt: column parts print at font_size - 1 (never below min_font)
@@ -212,13 +224,14 @@ frappe.provide("pc_report_print");
 		const period = (config.period || pc_report_print.date_period)(filters, data);
 		frappe.dom.freeze(__("Preparing print preview..."));
 		try {
-			const [info] = await Promise.all([
+			const [info, , extra] = await Promise.all([
 				frappe.xcall(HEADER_METHOD, {
 					company: filters.company,
 					from_date: period.from_date,
 					to_date: period.to_date,
 				}),
 				load_fonts(),
+				config.load ? config.load({ report, config, filters, data }) : null,
 			]);
 			const ctx = {
 				report,
@@ -228,6 +241,7 @@ frappe.provide("pc_report_print");
 				columns,
 				template,
 				period,
+				extra,
 				info: info || {},
 				printed_at: moment(),
 				printed_by: frappe.session.user_fullname || frappe.session.user,
@@ -351,6 +365,8 @@ frappe.provide("pc_report_print");
 			const wanted = value_of(ctx.config.orientation, ctx);
 			this.auto = wanted === "Auto";
 			this.orientation = wanted === "Landscape" ? "Landscape" : "Portrait";
+			const sizes = (ctx.config.page_sizes || []).filter((size) => PAPER[size]);
+			this.page_sizes = sizes.length ? sizes : ["A4"];
 		}
 
 		show() {
@@ -399,11 +415,11 @@ frappe.provide("pc_report_print");
 		}
 
 		render() {
-			let layout = this.layout(this.orientation);
+			let layout = this.sized_layout(this.orientation);
 			if (this.auto && this.orientation === "Portrait" && !layout.comfortable) {
 				// "Auto": Landscape when the table does not fit Portrait at its normal font.
 				this.orientation = "Landscape";
-				layout = this.layout("Landscape");
+				layout = this.sized_layout("Landscape");
 			}
 			this.auto = false;
 			Object.assign(this, layout);
@@ -420,17 +436,28 @@ frappe.provide("pc_report_print");
 			this.$overlay
 				.find(".pp-tb-info")
 				.text(
-					`${__("A4 {0}", [__(this.orientation)])} · ${__("{0} page(s)", [
+					`${this.page_size} ${__(this.orientation)} · ${__("{0} page(s)", [
 						this.pages.length,
 					])} · ${__("font {0}pt", [this.font_size])}${parts}`
 				);
 			this.zoom();
 		}
 
-		// Header height, column widths, font, column parts and pages for one orientation.
-		layout(orientation) {
+		// The layout on the first of config.page_sizes where the table needs no column parts, else
+		// on the last one.
+		sized_layout(orientation) {
+			let layout;
+			for (const size of this.page_sizes) {
+				layout = this.layout(orientation, size);
+				if (layout.part_count === 1) break;
+			}
+			return layout;
+		}
+
+		// Header height, column widths, font, column parts and pages for one orientation and paper.
+		layout(orientation, page_size = "A4") {
 			const config = this.ctx.config;
-			const [w, h] = SHEET[orientation];
+			const [w, h] = sheet_mm(page_size, orientation);
 			const content_w = w - 2 * MARGIN.side;
 			const base = config.font_size || 8;
 			const floor = Math.min(config.min_font || MIN_FONT, base);
@@ -456,6 +483,7 @@ frappe.provide("pc_report_print");
 				});
 				return {
 					orientation,
+					page_size,
 					header_h,
 					font_size: fit.font,
 					part_count: fit.parts.length,
@@ -470,7 +498,7 @@ frappe.provide("pc_report_print");
 
 		zoom() {
 			const $pages = this.$overlay.find(".pp-pages");
-			const sheet_px = SHEET[this.orientation][0] * MM;
+			const sheet_px = sheet_mm(this.page_size, this.orientation)[0] * MM;
 			const zoom = Math.min(1, ($pages.innerWidth() - 32) / sheet_px);
 			$pages.find(".pp-sheet").css("zoom", zoom > 0 ? zoom : 1);
 		}
@@ -487,6 +515,7 @@ frappe.provide("pc_report_print");
 				filters: ctx.filters,
 				report: ctx.report,
 				cfg: ctx.config,
+				extra: ctx.extra,
 				pp,
 			});
 		}
@@ -553,7 +582,7 @@ frappe.provide("pc_report_print");
 		}
 
 		sheet_html(page_html, page, pages, height) {
-			const [w, h] = SHEET[this.orientation];
+			const [w, h] = sheet_mm(this.page_size, this.orientation);
 			return `
 				<div class="pp-doc pp-sheet" style="width: ${w}mm; height: ${height || h}mm; padding: ${
 				MARGIN.top
@@ -566,9 +595,9 @@ frappe.provide("pc_report_print");
 				</div>`;
 		}
 
-		// Browser print: the preview's sheets, one per A4 page.
+		// Browser print: the preview's sheets, one per page of the chosen paper size.
 		print() {
-			const [w, h] = SHEET[this.orientation];
+			const [w, h] = sheet_mm(this.page_size, this.orientation);
 			// A hair under A4: a sheet of exactly 297mm can round to a little more than the page and
 			// push an empty page after every sheet. The footer sits at the same place.
 			const sheet_h = h - 0.4;
@@ -579,7 +608,7 @@ frappe.provide("pc_report_print");
 				this.filename("")
 			)}</title>
 				<style>${font_faces(location.origin + FONT_URL)}${THEME}
-					@page { size: A4 ${this.orientation.toLowerCase()}; margin: 0; }
+					@page { size: ${this.page_size} ${this.orientation.toLowerCase()}; margin: 0; }
 					html, body { margin: 0; padding: 0; background: #fff; }
 					.pp-sheet { position: relative; overflow: hidden; page-break-after: always; break-after: page;
 						page-break-inside: avoid; break-inside: avoid; }
@@ -641,6 +670,7 @@ frappe.provide("pc_report_print");
 						report_name: this.ctx.report.report_name,
 						html: this.pdf_html(),
 						orientation: this.orientation,
+						page_size: this.page_size,
 						margin_top: (MARGIN.top + this.header_h + MARGIN.gap).toFixed(1),
 						margin_bottom: this.footer_space().toFixed(1),
 						filename: this.filename(),

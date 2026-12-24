@@ -1,11 +1,12 @@
 {%
 	/* Print table, rendered by the shared print engine (public/js/pc_report_print.bundle.js), which adds
 	   the page header (title, period, filters, basis) and footer, sizes the columns and pages the rows.
-	   Detail: the daily sales sheet, one row per invoice (S.No, date, party, sales man, region, city)
-	   with its quantity per brand and size (cartons, print_qty of the item rows) under a two row
-	   header: the brands sold (Brand filter applied) and under each the sizes it sold, in Brand / SKU
-	   Sort Order (print_layout of the grand total row); then the totals. Negative quantities (returns)
-	   in brackets, empty cells blank. The screen columns are not used.
+	   Detail: the daily sales sheet from sales_report.get_print_sheet (`extra`, loaded by the preview
+	   when it opens), one row per invoice (S.No, date, party, sales man, region, city) with its
+	   quantity per brand and size (cartons) under a two row header: the brands sold (Brand filter
+	   applied) and under each the sizes it sold, in Brand / SKU Sort Order; then the totals and the
+	   records to check (missing Brand / SKU / Carton UOM / Region / City). Negative quantities
+	   (returns) in brackets, empty cells blank. The screen columns are not used.
 	   Summary: per sales man a heading, one row per customer and the sales man's total; then the
 	   grand total. */
 	var rows = data || [];
@@ -27,55 +28,15 @@
 		return num(r[c.fieldname]);
 	};
 
-	/* ---- Detail: brand x size sheet ---- */
-	var SEP = "\u0001";
+	/* ---- Detail: the daily sales sheet, from get_print_sheet (extra) ---- */
+	var sheet = is_detail ? extra : null;
+	var sheet_ok = !!(sheet && sheet.layout && sheet.rows && sheet.totals);
 	var qty = function (v) {
 		v = flt(v);
-		if (Math.abs(v) < 0.005) { return ""; }
-		var text = pp.num(Math.abs(v), Math.abs(v - Math.round(v)) < 0.005 ? 0 : 2);
+		if (Math.abs(v) < 0.0005) { return ""; }
+		var text = pp.num(Math.abs(v), Math.abs(v - Math.round(v)) < 0.0005 ? 0 : 2);
 		return v < 0 ? "(" + text + ")" : text;
 	};
-	var invoices = [];
-	var by_ref = {};
-	var layout = null;
-	if (is_detail) {
-		for (var n = 0; n < rows.length; n++) {
-			var row = rows[n];
-			if (row.print_layout) { layout = row.print_layout; }
-			if (row.row_type !== "item") { continue; }
-			var ref = row.invoice_ref || row.invoice;
-			var inv = by_ref[ref];
-			if (!inv) {
-				inv = by_ref[ref] = { q: {} };
-				invoices.push(inv);
-			}
-			if (row.invoice) {
-				inv.date = row.posting_date;
-				inv.party = row.customer_name;
-				inv.salesman = row.sales_person;
-				inv.region = row.region;
-				inv.city = row.city;
-			}
-			var k = (row.print_brand || "") + SEP + (row.print_sku || "");
-			inv.q[k] = (inv.q[k] || 0) + flt(row.print_qty);
-		}
-		if (!layout) {
-			/* Grand total row filtered out on screen: the brands / sizes in the order they come. */
-			layout = [];
-			var seen = {};
-			for (var m = 0; m < invoices.length; m++) {
-				for (var key in invoices[m].q) {
-					if (seen[key]) { continue; }
-					seen[key] = 1;
-					var bs = key.split(SEP);
-					var group = null;
-					for (var g = 0; g < layout.length; g++) { if (layout[g].brand === bs[0]) { group = layout[g]; } }
-					if (!group) { group = { brand: bs[0], label: bs[0], skus: [] }; layout.push(group); }
-					group.skus.push({ sku: bs[1], label: bs[1] });
-				}
-			}
-		}
-	}
 	var grid_cols = [
 		{ fieldname: "sno", label: "S.No" },
 		{ fieldname: "posting_date", label: "Date" },
@@ -86,26 +47,26 @@
 	];
 	var LEAD = grid_cols.length;
 	var qty_cols = [];
-	if (is_detail) {
-		for (var b = 0; b < layout.length; b++) {
-			for (var z = 0; z < layout[b].skus.length; z++) {
+	if (sheet_ok) {
+		for (var b = 0; b < sheet.layout.length; b++) {
+			var brand = sheet.layout[b];
+			for (var z = 0; z < brand.skus.length; z++) {
 				qty_cols.push({
 					fieldname: "q_" + qty_cols.length,
 					fieldtype: "Float",
-					label: layout[b].skus[z].label,
-					group_label: layout[b].label,
-					sub_label: layout[b].skus[z].label,
-					key: layout[b].brand + SEP + layout[b].skus[z].sku,
+					label: brand.skus[z].label,
+					group_label: brand.label,
+					sub_label: brand.skus[z].label,
+					key: brand.skus[z].key,
 					brand_start: z === 0
 				});
 			}
 		}
 	}
 	var all_cols = grid_cols.concat(qty_cols);
-	/* Preferred proportions: the party .. city text gets the spare width (one line per invoice);
-	   the size columns take what their figures and headers need (weight 2 each). */
+	/* Preferred proportions: the party .. city text gets the spare width; the size columns take
+	   what their figures and headers need (weight 2 each). */
 	var grid_widths = { sno: 4, posting_date: 7, party: 20, salesman: 12, region: 11, city: 8 };
-	var totals = {};
 	var date_fmt = function (d) { return d ? moment(d).format("D-MMM-YYYY") : ""; };
 %}
 <style>
@@ -120,33 +81,40 @@
 	.pp-table.pp-sr-grid tr.pp-sr-total td { font-weight: bold; background: #f2f2f2; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; }
 	.pp-table.pp-sr-grid tr.pp-empty td { border: 1px dotted #8c8c8c; }
 </style>
-{% if (is_detail) { %}
+{% if (is_detail && !sheet_ok) { %}
+<table class="pp-table pp-sr-grid">
+	<tbody><tr class="pp-empty"><td>The brand and size data for this print could not be loaded. Reload the page and print again; if it persists, the server needs to be restarted to load the current Sales Report.</td></tr></tbody>
+</table>
+{% } else if (is_detail) { %}
 <table class="pp-table pp-sr-grid">
 	{{ pp.colgroup(all_cols, grid_widths, 2) }}
 	{{ pp.thead(all_cols, { cls: function () { return "pp-c"; }, sub_cls: "pp-c" }) }}
 	<tbody>
-	{% if (!invoices.length) { %}
+	{% if (!sheet.rows.length) { %}
 		<tr class="pp-empty"><td colspan="{{ all_cols.length }}">No sales found for the selected filters</td></tr>
 	{% } %}
-	{% for (var i = 0; i < invoices.length; i++) { var v = invoices[i]; %}
+	{% for (var i = 0; i < sheet.rows.length; i++) { var v = sheet.rows[i]; %}
 		<tr>
-			<td class="pp-c">{{ i + 1 }}</td>
-			<td class="pp-c">{{ pp.esc(date_fmt(v.date)) }}</td>
-			<td>{{ pp.esc(v.party) }}</td>
-			<td>{{ pp.esc(v.salesman) }}</td>
+			<td class="pp-c">{{ v.sno }}</td>
+			<td class="pp-c">{{ pp.esc(date_fmt(v.posting_date)) }}</td>
+			<td>{{ pp.esc(v.customer_name) }}</td>
+			<td>{{ pp.esc(v.sales_person) }}</td>
 			<td>{{ pp.esc(v.region) }}</td>
 			<td>{{ pp.esc(v.city) }}</td>
-			{% for (var a = 0; a < qty_cols.length; a++) { var qc = qty_cols[a]; var value = v.q[qc.key] || 0; totals[qc.key] = (totals[qc.key] || 0) + value; %}<td class="pp-num{{ qc.brand_start ? ' pp-sr-brand' : '' }}">{{ qty(value) }}</td>{% } %}
+			{% for (var a = 0; a < qty_cols.length; a++) { var qc = qty_cols[a]; %}<td class="pp-num{{ qc.brand_start ? ' pp-sr-brand' : '' }}">{{ qty(v.qty[qc.key]) }}</td>{% } %}
 		</tr>
 	{% } %}
-	{% if (invoices.length && qty_cols.length) { %}
+	{% if (sheet.rows.length && qty_cols.length) { %}
 		<tr class="pp-sr-total pp-keep-prev">
 			<td class="pp-label" colspan="{{ LEAD }}">Total</td>
-			{% for (var t = 0; t < qty_cols.length; t++) { %}<td class="pp-num{{ qty_cols[t].brand_start ? ' pp-sr-brand' : '' }}">{{ qty(totals[qty_cols[t].key]) }}</td>{% } %}
+			{% for (var t = 0; t < qty_cols.length; t++) { %}<td class="pp-num{{ qty_cols[t].brand_start ? ' pp-sr-brand' : '' }}">{{ qty(sheet.totals[qty_cols[t].key]) }}</td>{% } %}
 		</tr>
 	{% } %}
 	</tbody>
 </table>
+{% if (sheet.issues && sheet.issues.length) { %}
+<div class="pp-notes"><b>Check these records:</b>{% for (var n = 0; n < sheet.issues.length; n++) { %}<br>{{ pp.esc(sheet.issues[n].label) }}: {{ pp.esc(sheet.issues[n].values.join(", ")) }}{% } %}</div>
+{% } %}
 {% } else { %}
 <table class="pp-table">
 	{{ pp.colgroup(cols, widths) }}

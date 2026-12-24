@@ -15,7 +15,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
-from pc_production.pc_production.report.sales_report.sales_report import execute
+from pc_production.pc_production.report.sales_report.sales_report import execute, get_print_sheet
 from pc_production.pc_production.doctype.city.test_city import make_city
 
 PREFIX = "SR-TEST"
@@ -624,54 +624,93 @@ class TestSalesReport(FrappeTestCase):
 			["posting_date", "invoice", "customer_name", "sales_person", "region", "city", "item_name", "qty", "rate", "amount"],
 		)
 
-	def test_print_layout_brands_and_sizes(self):
-		data = self.run_report(report_type="Detail")
-		layout = data[-1]["print_layout"]
+	def sheet(self, **kwargs):
+		filters = {"company": self.company, "from_date": FROM_DATE, "to_date": TO_DATE, "report_type": "Detail"}
+		filters.update(kwargs)
+		return get_print_sheet(json.dumps(filters))
+
+	def test_print_sheet_layout_brands_and_sizes(self):
+		layout = self.sheet()["layout"]
+		king, bridge = f"{self.brand_king}||{self.size_12}", f"{self.brand_bridge}||{self.size_10}"
 		self.assertEqual(
 			layout,
 			[
-				{"brand": self.brand_king, "label": self.brand_king, "skus": [{"sku": self.size_12, "label": self.size_12}]},
-				{"brand": self.brand_bridge, "label": self.brand_bridge, "skus": [{"sku": self.size_10, "label": self.size_10}]},
+				{"brand": self.brand_king, "label": self.brand_king, "skus": [{"sku": self.size_12, "label": self.size_12, "key": king}]},
+				{"brand": self.brand_bridge, "label": self.brand_bridge, "skus": [{"sku": self.size_10, "label": self.size_10, "key": bridge}]},
 			],
 		)
-		single = self.run_report(report_type="Detail", brand=[self.brand_king])
-		self.assertEqual([g["brand"] for g in single[-1]["print_layout"]], [self.brand_king])
-
-	def test_print_quantities_in_cartons(self):
-		data = self.run_report(report_type="Detail")
-		qty = {}
-		for r in data:
-			if r["row_type"] == "item":
-				key = (r["invoice_ref"], r["print_brand"], r["print_sku"])
-				qty[key] = round(qty.get(key, 0) + r["print_qty"], 4)
+		self.assertEqual([g["brand"] for g in self.sheet(brand=[self.brand_king])["layout"]], [self.brand_king])
 		self.assertEqual(
-			qty,
+			[g["brand"] for g in self.sheet(brand=[self.brand_bridge, self.brand_king])["layout"]],
+			[self.brand_king, self.brand_bridge],
+		)
+
+	def test_print_sheet_quantities_in_cartons(self):
+		sheet = self.sheet()
+		king, bridge = f"{self.brand_king}||{self.size_12}", f"{self.brand_bridge}||{self.size_10}"
+		self.assertEqual(
+			{row["invoice"]: row["qty"] for row in sheet["rows"]},
 			{
 				# Item B: Carton = 5 Nos. Item A: no Carton UOM, in Nos.
-				(self.inv1, self.brand_bridge, self.size_10): 10,
-				(self.inv1, self.brand_king, self.size_12): 1,
-				(self.inv2, self.brand_bridge, self.size_10): 20,
-				(self.inv3, self.brand_king, self.size_12): 0.2,
-				(self.ret1, self.brand_bridge, self.size_10): -2,
+				self.inv1: {bridge: 10, king: 1},
+				self.inv2: {bridge: 20},
+				self.inv3: {king: 0.2},
+				self.ret1: {bridge: -2},
 			},
 		)
-		# Screen quantities stay in the invoice UOM.
-		self.assertEqual(self.grand(data)[0], 34)
+		self.assertEqual(sheet["totals"], {bridge: 28, king: 1.2})
+		self.assertEqual(sheet["invoice_count"], 4)
+		self.assertEqual([r["sno"] for r in sheet["rows"]], [1, 2, 3, 4])
 
-	def test_print_quantities_follow_sales_person_share(self):
-		data = self.run_report(report_type="Detail", sales_person=self.faisal)
-		rows = [r for r in data if r["row_type"] == "item"]
-		self.assertEqual([(r["invoice_ref"], round(r["print_qty"], 4)) for r in rows], [(self.inv2, 8)])
+	def test_print_sheet_matches_screen_invoices(self):
+		for kwargs in ({}, {"brand": [self.brand_king]}, {"sort_by": "Date", "sort_order": "Descending"}):
+			screen = self.run_report(report_type="Detail", **kwargs)
+			first_rows = [r for r in screen if r.get("invoice")]
+			sheet = self.sheet(**kwargs)["rows"]
+			self.assertEqual([r["invoice"] for r in sheet], [r["invoice"] for r in first_rows], kwargs)
+			for printed, shown in zip(sheet, first_rows):
+				for field in ("customer_name", "sales_person", "region", "city", "posting_date"):
+					self.assertEqual(printed[field], shown[field], (kwargs, field))
 
-	def test_missing_brand_and_size_printed_last(self):
+	def test_print_sheet_includes_every_invoice_line(self):
+		# Every submitted line of the window, straight from the database.
+		expected = frappe.db.sql(
+			"""select count(*) from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+			where si.docstatus = 1 and si.company = %s and si.posting_date between %s and %s""",
+			(self.company, FROM_DATE, TO_DATE),
+		)[0][0]
+		self.assertEqual(self.sheet()["line_count"], expected)
+
+	def test_print_sheet_follows_sales_person_share(self):
+		rows = self.sheet(sales_person=self.faisal)["rows"]
+		self.assertEqual([(r["invoice"], r["qty"]) for r in rows], [(self.inv2, {f"{self.brand_bridge}||{self.size_10}": 8})])
+
+	def test_print_sheet_reports_missing_brand_and_size(self):
 		frappe.db.set_value("Item", self.item_a, {"brand": None, "custom_sku": None})
 		try:
-			layout = self.run_report(report_type="Detail")[-1]["print_layout"]
+			sheet = self.sheet()
 		finally:
 			frappe.db.set_value("Item", self.item_a, {"brand": self.brand_bridge, "custom_sku": self.size_10})
-		self.assertEqual([g["brand"] for g in layout], [self.brand_king, "(No Brand)"])
-		self.assertEqual(layout[-1]["skus"], [{"sku": "(No Size)", "label": "(No Size)"}])
+		self.assertEqual([g["brand"] for g in sheet["layout"]], [self.brand_king, "(No Brand)"])
+		self.assertEqual([s["sku"] for s in sheet["layout"][-1]["skus"]], ["(No Size)"])
+		# Still printed, and listed for correction.
+		self.assertEqual(sheet["totals"]["(No Brand)||(No Size)"], 28)
+		issues = {i["label"]: i["values"] for i in sheet["issues"]}
+		self.assertIn(self.item_a, next(v for k, v in issues.items() if k.startswith("Items without a Brand")))
+		self.assertIn(self.item_a, next(v for k, v in issues.items() if k.startswith("Items without an SKU")))
+		self.assertIn(self.item_a, next(v for k, v in issues.items() if k.startswith("Items without a Carton")))
+		self.assertIn(self.inv3, next(v for k, v in issues.items() if k.startswith("Invoices whose customer has no Region")))
 
+	def test_print_sheet_permission(self):
+		frappe.set_user("Guest")
+		try:
+			self.assertRaises(frappe.PermissionError, self.sheet)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_screen_rows_carry_no_print_fields(self):
+		for row in self.run_report(report_type="Detail"):
+			self.assertFalse([k for k in row if k.startswith("print_")])
 
 def make_brand(name, sort_order):
 	brand = frappe.get_doc({"doctype": "Brand", "brand": name})
